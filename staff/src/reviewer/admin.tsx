@@ -17,6 +17,7 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
   const [task, setTask] = useState('');
   const [checkId, setCheckId] = useState('');
   const [offset, setOffset] = useState(0);
+  const [retakeOffset, setRetakeOffset] = useState(0);
   const [reason, setReason] = useState('');
   const [limit, setLimit] = useState('');
   const [problem, setProblem] = useState('');
@@ -25,9 +26,9 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
   const key = { gameId: game.id };
   const path = filterUrl('/checks/search', { ...key, teamId: team, taskId: task, limit: 20, offset });
   const checks = useQuery(signal => api.read<Page<Check>>('review', path, signal), [api, path, jobs, online]);
-  const retakes = useQuery(signal => api.read<Page<Retake>>('review', filterUrl('/retakes', key), signal), [api, game.id, online, jobs]);
+  const retakes = useQuery(signal => api.read<Page<Retake>>('review', filterUrl('/retakes', { ...key, offset: retakeOffset, limit: 30 }), signal), [api, game.id, retakeOffset, online, jobs]);
   const quota = useQuery(signal => api.read<Quota>('review', '/appeal-quotas/' + game.id, signal), [api, game.id, online, jobs]);
-  const counts = useQuery(signal => api.read<Counts>('review', filterUrl('/review-queues', key), signal), [api, game.id, online, jobs]);
+  const counts = useQuery(signal => api.read<Counts>('review', filterUrl('/review-queues', key), signal), [api, game.id, online, jobs], 10_000);
   const selected = useQuery<Check | undefined>(signal => checkId
     ? api.read('review', '/checks/' + encodeURIComponent(checkId), signal) : Promise.resolve(undefined), [api, checkId, jobs]);
   const check = selected.data?.id === checkId ? selected.data : undefined;
@@ -99,6 +100,10 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
               path: '/checks/' + item.checkId + '/retakes/' + item.id + '/approve' }, 'Разрешить пересъёмку этого бланка?');
           }}>Разрешить пересъёмку</button>}
         </li>)}</ul>
+        <div className="row">
+          {retakeOffset > 0 && <button className="quiet" onClick={() => setRetakeOffset(retakeOffset - 30)}>Предыдущие пересъёмки</button>}
+          {retakes.data?.nextOffset != null && <button className="quiet" onClick={() => setRetakeOffset(retakes.data!.nextOffset!)}>Следующие пересъёмки</button>}
+        </div>
         <h2>Дела проверки</h2>
         <div className="row"><Subjects game={game} team={team} task={task}
           setTeam={value => { setTeam(value); setOffset(0); }} setTask={value => { setTask(value); setOffset(0); }}/></div>

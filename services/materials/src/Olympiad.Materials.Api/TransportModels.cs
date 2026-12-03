@@ -7,7 +7,7 @@ namespace Olympiad.Materials.Api;
 internal sealed record KitRequest(string GameId, string TeamId);
 internal sealed record ModifierRequest([property: JsonRequired] string Kind, [property: JsonRequired] decimal Value);
 internal sealed record IssueRequest(string GameId, string TeamId, string TaskId, int Count, ModifierRequest? Modifier);
-internal sealed record PrintRequest(string GameId, string? TeamId, string[] BlankIds, string[] TaskIds);
+internal sealed record PrintRequest(string GameId, string? TeamId, string[] BlankIds, string[] TaskIds, string? KitId = null);
 internal sealed record VerificationRequest(string QrToken);
 internal static class Transport
 {

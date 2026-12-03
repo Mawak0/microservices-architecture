@@ -1,4 +1,4 @@
-import { type StaffApi } from '../api';
+import type { StaffClient } from '../ports';
 
 export type Verdict = 'correct' | 'incorrect';
 export type Lane = 'checks' | 'appeals';
@@ -13,9 +13,10 @@ export interface Work { check: Check; id: string; lane: Lane; reason?: string; p
 export interface Activity { assignments: Check[]; decisions: Check[]; nextOffset: number | null }
 export const verdictText = (value?: Verdict) => value === 'correct' ? 'Верно' : value === 'incorrect' ? 'Неправильно' : 'Ожидает';
 export const opposite = (value?: Verdict): Verdict => value === 'correct' ? 'incorrect' : 'correct';
+export const latestVerdict = (check: Check) => check.verdict ?? check.history?.at(-1)?.verdict ?? check.originalVerdict;
 export const validLease = (work: Work) => !!work.check.lease && Date.parse(work.check.lease.expiresAt) > Date.now();
 
-export async function withPhoto(api: StaffApi, work: Work, signal?: AbortSignal): Promise<Work> {
+export async function withPhoto(api: StaffClient, work: Work, signal?: AbortSignal): Promise<Work> {
   const path = work.check.imageRef;
   if (path && /^\/receipts\/[a-zA-Z0-9_-]+\/image(?:\/versions\/\d+)?$/.test(path)) {
     try { return { ...work, photo: await api.artifact('intake', path, signal) }; }
@@ -24,7 +25,7 @@ export async function withPhoto(api: StaffApi, work: Work, signal?: AbortSignal)
   return work;
 }
 
-export async function nextWork(api: StaffApi, gameId: string, lane: Lane, exclude?: string): Promise<Work | undefined> {
+export async function nextWork(api: StaffClient, gameId: string, lane: Lane, exclude?: string): Promise<Work | undefined> {
   if (lane === 'checks') {
     const check = await api.command<Check | undefined>({ service: 'review', path: '/checks/next', body: { gameId } });
     if (check?.id && check.lease && check.id !== exclude) return withPhoto(api, { id: check.id, lane, check });
@@ -34,7 +35,7 @@ export async function nextWork(api: StaffApi, gameId: string, lane: Lane, exclud
   }
 }
 
-export async function renewOrRelease(api: StaffApi, work: Work, action: 'renew' | 'release'): Promise<Work> {
+export async function renewOrRelease(api: StaffClient, work: Work, action: 'renew' | 'release'): Promise<Work> {
   const value = await api.command<Check | Appeal | undefined>({
     service: 'review', path: '/' + work.lane + '/' + encodeURIComponent(work.id) + '/' + action,
     token: work.check.lease?.token,

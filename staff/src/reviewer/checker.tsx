@@ -4,7 +4,7 @@ import type { Workstation } from '../app';
 import { message } from '../messages';
 import { filterUrl, useQuery } from '../query';
 import { Photo } from './photo';
-import { nextWork, opposite, renewOrRelease, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
+import { latestVerdict, nextWork, opposite, renewOrRelease, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
 
 interface Counts { answers: number; appeals: number }
 interface PendingTransition { key: string; completedWork: string; lane: Lane }
@@ -27,7 +27,7 @@ export function Checker({ api, game, queue, online, jobs }: Workstation) {
   const activityPath = filterUrl('/checks/activity', { gameId: game.id, offset: recentOffset, limit: 12 });
   const activity = useQuery(signal => api.read<Activity>('review', activityPath, signal), [api, activityPath, online, jobs]);
   const counts = useQuery(signal => api.read<Counts>('review', filterUrl('/review-queues', { gameId: game.id }), signal),
-    [api, game.id, online, jobs]);
+    [api, game.id, online, jobs], 10_000);
 
   useEffect(() => {
     mounted.current = true;
@@ -111,7 +111,7 @@ export function Checker({ api, game, queue, online, jobs }: Workstation) {
         body: { revision: work.check.revision } };
       else if (work.lane === 'appeals') command = { service: 'review', path: '/appeals/' + work.id + '/resolve', token,
         body: { outcome: verdict === 'upheld' ? 'upheld' : 'jury-error-corrected', reason: reason.trim(),
-          ...(verdict === 'upheld' ? {} : { verdict: opposite(work.check.verdict ?? work.check.originalVerdict) }) } };
+          ...(verdict === 'upheld' ? {} : { verdict: opposite(latestVerdict(work.check)) }) } };
       else command = { service: 'review', path: '/checks/' + work.id + '/verdict', token, body: { verdict } };
       const job = await stage((verdict === 'retake' ? 'Пересъёмка' : work.lane === 'appeals' ? 'Решение апелляции' : 'Вердикт') +
         ' · задача ' + work.check.taskNumber, command);
@@ -179,6 +179,7 @@ export function Checker({ api, game, queue, online, jobs }: Workstation) {
             <button className="incorrect" disabled={busy || paused || !work.photo || !validLease(work)} onClick={() => finish('incorrect')}>Неправильно · 2</button>
           </div> : <>
             <p>Исходный вердикт <strong>{verdictText(work.check.originalVerdict)}</strong></p>
+            <p>Последнее решение <strong>{verdictText(latestVerdict(work.check))}</strong></p>
             <p>{work.reason}</p>
             <label>Обоснование<textarea value={reason} onChange={e => setReason(e.target.value)}/></label>
             <label><input type="checkbox" checked={disagreement} onChange={e => setDisagreement(e.target.checked)}/>Исправить ошибку жюри</label>

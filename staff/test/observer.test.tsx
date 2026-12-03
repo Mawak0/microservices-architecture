@@ -29,20 +29,29 @@ function context(role = 'observer', online = true) {
     artifact: vi.fn(async () => new Blob(['%PDF'])),
   };
   const queue = { enqueue: vi.fn(async () => ({})), flush: vi.fn(async () => {}) };
+  let saved: import('../src/ports').CaptureDraft | undefined;
+  const drafts = {
+    loadDraft: vi.fn(async () => saved),
+    saveDraft: vi.fn(async (_actor, _game, draft) => { saved = draft; }),
+    clearDraft: vi.fn(async () => { saved = undefined; }),
+  };
   const value = { actor: { id: 'alice', roles: [role] },
     game: { id: 'game', name: 'Бонусы', tasks: [{ id: 'task', number: '3' }],
       teams: [{ id: 'team', name: 'Вектор' }], capabilities: { modifiersAllowed: true } },
-    api, queue, jobs: [], online, setDirty: vi.fn() };
-  return { props: value as unknown as Workstation, api, queue };
+    api, queue, drafts, jobs: [], online, setDirty: vi.fn() };
+  return { props: value as unknown as Workstation, api, queue, drafts };
 }
 const file = () => new File(['fake'], 'form.png', { type: 'image/png' });
-const choosePhoto = () => fireEvent.change(screen.getByLabelText('Загрузить фото'), { target: { files: [file()] } });
+const choosePhoto = async () => {
+  await waitFor(() => expect((screen.getByLabelText('Загрузить фото') as HTMLInputElement).disabled).toBe(false));
+  fireEvent.change(screen.getByLabelText('Загрузить фото'), { target: { files: [file()] } });
+};
 
 it('uses the final uploaded photo and sends it once after a single confirmation', async () => {
   const { props, api, queue } = context();
   vi.mocked(readScan).mockResolvedValue(scan);
   render(<ScanWorkplace {...props}/>);
-  choosePhoto();
+  await choosePhoto();
   await screen.findByText(/Вектор · задача 3/);
   expect(api.command).toHaveBeenCalledWith(expect.objectContaining({ path: '/receipts/preview' }));
   expect(queue.enqueue).not.toHaveBeenCalled();
@@ -62,9 +71,9 @@ it('stages a requested retake offline and rejects an unreadable photo', async ()
   render(<ScanWorkplace {...props}/>);
   await screen.findByRole('option', { name: /Вектор/ });
   fireEvent.change(screen.getByLabelText('Пересъёмка'), { target: { value: 'retake' } });
-  choosePhoto();
+  await choosePhoto();
   expect(await screen.findByRole('alert')).toBeDefined();
-  choosePhoto();
+  await choosePhoto();
   fireEvent.click(await screen.findByRole('button', { name: /Снимок чёткий/ }));
   await waitFor(() => expect(queue.enqueue).toHaveBeenCalled());
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/receipts/receipt/retakes',
@@ -82,6 +91,7 @@ it('captures from a live camera and stops tracks when leaving', async () => {
   } });
   vi.mocked(frame).mockResolvedValue(file());
   vi.mocked(readScan).mockResolvedValue(scan);
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
   const { unmount } = render(<ScanWorkplace {...props}/>);
   fireEvent.click(screen.getByText('Включить камеру'));
   fireEvent.click(await screen.findByText('Снять бланк'));
@@ -135,4 +145,52 @@ it('downloads a checked PDF and hides additional issuance from observers', async
   fireEvent.change(screen.getByLabelText('Команда'), { target: { value: 'team' } });
   fireEvent.click(screen.getByText('Весь комплект'));
   await waitFor(() => expect(queue.enqueue).toHaveBeenCalled());
+  expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ body: { kitId: 'kit', blankIds: [], taskIds: [] } });
+});
+
+it('restores an unconfirmed capture after leaving the screen and requires confirmation before discarding it', async () => {
+  const { props, drafts, queue } = context();
+  vi.mocked(readScan).mockResolvedValue(scan);
+  const first = render(<ScanWorkplace {...props}/>);
+  await choosePhoto();
+  await screen.findByText(/Вектор · задача 3/);
+  expect(drafts.saveDraft).toHaveBeenCalledWith('alice', 'game', expect.objectContaining({ scan }));
+  expect(queue.enqueue).not.toHaveBeenCalled();
+  first.unmount();
+  render(<ScanWorkplace {...props}/>);
+  await screen.findByAltText('Снимок для отправки');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  fireEvent.click(screen.getByText('Снять заново'));
+  expect(drafts.clearDraft).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Снять заново'));
+  await waitFor(() => expect(screen.queryByAltText('Снимок для отправки')).toBeNull());
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(drafts.clearDraft).toHaveBeenCalledWith('alice', 'game');
+});
+
+it('does not offer aggregate printing to an observer and can open the next page of PDF jobs', async () => {
+  const { props, api, queue } = context();
+  const read = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path.startsWith('/print-jobs')
+    ? Promise.resolve(path.includes('offset=30') ? page([{ id: 'older', status: 'completed' }])
+      : { items: [{ id: 'newest', status: 'completed' }], nextOffset: 30 }) : read(service, path));
+  render(<Printing {...props}/>);
+  expect((screen.getByText('Подготовить PDF') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText('Подготовить PDF'));
+  expect(queue.enqueue).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText('Следующие PDF'));
+  await screen.findByText(/older/);
+  expect(screen.getByText('Предыдущие PDF')).toBeDefined();
+});
+
+it('can reach retake requests beyond the first thirty', async () => {
+  const { props, api } = context();
+  const read = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path.startsWith('/retakes')
+    ? Promise.resolve(path.includes('offset=30') ? page([{ id: 'last', teamId: 'team', taskNumber: '99' }])
+      : { items: [], nextOffset: 30 }) : read(service, path));
+  render(<ScanWorkplace {...props}/>);
+  fireEvent.click(await screen.findByText('Следующие пересъёмки'));
+  await screen.findByRole('option', { name: /99/ });
+  expect(screen.getByText('Предыдущие пересъёмки')).toBeDefined();
 });
