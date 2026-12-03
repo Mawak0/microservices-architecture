@@ -16,6 +16,23 @@ const mock = () => ({
 });
 
 describe('outbox', () => {
+  it('isolates capture drafts by user and game and atomically replaces a draft with an outgoing command', async () => {
+    const factory = new IDBFactory();
+    const store = new OutboxStore(factory);
+    const draft = { key: 'same-key', scan: { qrToken: 'qr', imageBase64: 'AA==', imageMediaType: 'image/png' as const, url: 'data:image/png;base64,AA==' } };
+    await store.saveDraft('olga', 'game-2', draft);
+    expect(await store.loadDraft('other', 'game-2')).toBeUndefined();
+    expect(await store.loadDraft('olga', 'another-game')).toBeUndefined();
+    const reopened = new OutboxStore(factory);
+    expect(await reopened.loadDraft('olga', 'game-2')).toEqual(draft);
+    const queue = new OperationQueue({ ...mock(), actorId: 'olga' }, reopened);
+    await queue.enqueue('game-2', 'Снимок', job, true);
+    expect(await store.loadDraft('olga', 'game-2')).toBeUndefined();
+    expect(await queue.list()).toHaveLength(1);
+    await store.saveDraft('olga', 'game-2', { ...draft, key: 'newer-capture' });
+    await store.put({ ...job, state: 'done' }, true);
+    expect((await store.loadDraft('olga', 'game-2'))?.key).toBe('newer-capture');
+  });
   it('reloads by account, repeats the same command after an interruption, and stores no body on completion', async () => {
     const factory = new IDBFactory();
     const client = { ...mock(), actorId: 'olga' };

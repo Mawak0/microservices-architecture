@@ -278,8 +278,13 @@ public sealed class ApiTests
         var body = app.Blank();
         using var accepted = await Olympiad.Testing.DurableHttp.Settled(() =>
             app.Send(client, HttpMethod.Post, "/receipts", body, "observer", "journal-filter"));
-        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        // A background worker may finish the original 202 before Settled repeats the same key.
+        // The repeat correctly returns 200 with the original receipt instead of creating another one.
+        Assert.Contains(accepted.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.OK });
         var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        using var replay = await app.Send(client, HttpMethod.Post, "/receipts", body, "observer", "journal-filter");
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(id, (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString());
 
         using var updated = await Validate("observer", empty.Headers.ETag!.Tag);
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);

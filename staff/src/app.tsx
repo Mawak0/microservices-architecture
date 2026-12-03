@@ -4,12 +4,14 @@ import { message } from './messages';
 import { OutboxStore } from './outbox-store';
 import { OperationQueue, type Job } from './queue';
 import { can, type Actor, type Directory, type Game } from './types';
+import type { CaptureDrafts, PendingActions, StaffClient } from './ports';
 
 export interface Workstation {
   actor: Actor;
   game: Game;
-  api: StaffApi;
-  queue: OperationQueue;
+  api: StaffClient;
+  queue: PendingActions;
+  drafts: CaptureDrafts;
   jobs: Job[];
   online: boolean;
   setDirty(value: boolean): void;
@@ -62,7 +64,8 @@ const labels: Record<Job['state'], string> = {
 function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const { actor, directory } = session;
   const api = useMemo(() => new StaffApi(actor.id), [actor.id]);
-  const queue = useMemo(() => new OperationQueue(api, new OutboxStore()), [api]);
+  const store = useMemo(() => new OutboxStore(), [actor.id]);
+  const queue = useMemo(() => new OperationQueue(api, store), [api, store]);
   const gamePreference = 'staff-game:' + actor.id;
   const [preferredGameId, choose] = useState(() => sessionStorage.getItem(gamePreference) ?? '');
   const [section, open] = useState('');
@@ -78,13 +81,16 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const game = games.find(item => item.id === preferredGameId) ?? (games.length === 1 ? games[0] : undefined);
   const gameId = game?.id ?? '';
   const gameApi = useMemo(() => api.forGame(gameId), [api, gameId]);
+  const gameJobs = useMemo(() => jobs.filter(job => job.gameId === gameId), [jobs, gameId]);
 
   useEffect(() => {
     let closed = false;
     async function update() {
       try {
         const latest = await queue.list();
-        if (!closed) setJobs(latest);
+        if (!closed) setJobs(previous => previous.length === latest.length && previous.every((job, i) =>
+          job.key === latest[i].key && job.state === latest[i].state && job.operation === latest[i].operation &&
+          job.error === latest[i].error && job.resultId === latest[i].resultId) ? previous : latest);
       } catch {
         if (!closed) setFailure('Хранилище браузера недоступно.');
       }
@@ -160,7 +166,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
         {failure && <p role="alert">{failure}</p>}
         {sessionExpired ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
           : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
-              game={game} api={gameApi} queue={queue} jobs={jobs.filter(job => job.gameId === game.id)}
+              game={game} api={gameApi} queue={queue} drafts={store} jobs={gameJobs}
               online={online} setDirty={setDirty}/>
             : active ? <section className="panel stack">
                 <h1>{active.title}</h1>

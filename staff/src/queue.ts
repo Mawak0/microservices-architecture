@@ -14,7 +14,7 @@ export interface Job extends Command {
 }
 export interface JobStore {
   list(actorId: string): Promise<Job[]>;
-  put(job: Job): Promise<unknown>;
+  put(job: Job, consumeDraft?: boolean): Promise<unknown>;
   delete(key: string): Promise<unknown>;
 }
 interface RemoteStatus { status: string; resourceId?: string; code?: string; lastError?: string }
@@ -31,12 +31,12 @@ export class OperationQueue {
   constructor(private readonly api: Pick<StaffApi, 'actorId' | 'read' | 'submit'>, private readonly store: JobStore,
     private readonly lock: Lock = lockTab) {}
 
-  async enqueue(gameId: string, label: string, command: Command): Promise<Job> {
+  async enqueue(gameId: string, label: string, command: Command, consumeDraft = false): Promise<Job> {
     const job: Job = {
       ...command, key: command.key ?? crypto.randomUUID(), createdAt: Date.now(),
       gameId, label, actorId: this.api.actorId, state: 'queued',
     };
-    await this.store.put(job);
+    await this.store.put(job, consumeDraft);
     this.notify();
     return job;
   }

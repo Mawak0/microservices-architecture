@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { StaffApp, type Area } from '../src/app';
+import { StaffApp, type Area, type Workstation } from '../src/app';
+import { useQuery } from '../src/query';
 import { observerAreas } from '../src/observer';
 import { OutboxStore } from '../src/outbox-store';
 import { reviewAreas } from '../src/reviewer';
@@ -97,3 +98,23 @@ it('offers recovery when the catalog could not be read', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
   expect(await screen.findByLabelText('Игра')).toBeDefined();
 });
+
+it('does not reload an idle list when the local outbox is polled, but refreshes it on focus', async () => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  sessionStorage.setItem('staff-game:idle-user', 'g');
+  const sender = vi.fn(async (path: string) => path === '/api/session'
+    ? answer({ id: 'idle-user', roles: ['observer'] }) : path === '/api/context' ? answer(directory) : answer({ items: [] }));
+  vi.stubGlobal('fetch', sender);
+  function List({ api, game, jobs }: Workstation) {
+    const list = useQuery(signal => api.read<{ items: unknown[] }>('materials', '/blanks?gameId=' + game.id, signal), [api, game.id, jobs]);
+    return <p>{list.data ? 'Список загружен' : 'Загрузка'}</p>;
+  }
+  render(<StaffApp areas={[{ id: 'list', role: 'observer', title: 'Список', view: List }]}/>);
+  await screen.findByText('Список загружен');
+  const reads = () => sender.mock.calls.filter(([path]) => path.startsWith('/api/materials/blanks')).length;
+  expect(reads()).toBe(1);
+  await new Promise(resolve => setTimeout(resolve, 4200));
+  expect(reads()).toBe(1);
+  fireEvent.focus(window);
+  await waitFor(() => expect(reads()).toBe(2));
+}, 10_000);

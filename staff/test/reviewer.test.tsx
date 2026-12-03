@@ -93,6 +93,24 @@ it('honors the old verdict in an appeal, requires confirmation, and uses the exa
     body: { outcome: 'jury-error-corrected', verdict: 'correct', reason: 'Видно на снимке' } });
 });
 
+it('corrects the last decision after a retake even when the original verdict was different', async () => {
+  const { props, api, queue } = context();
+  const retaken = { ...check(3), verdict: undefined, originalVerdict: 'incorrect' as const,
+    history: [{ verdict: 'incorrect' as const, actorId: 'alice', recordedAt: '2026-11-22T12:00:00Z' },
+      { verdict: 'correct' as const, actorId: 'alice', recordedAt: '2026-11-22T12:01:00Z' }] };
+  api.command.mockResolvedValueOnce({ id: 'appeal-1', check: retaken, reason: 'Пересъёмка после исправления' });
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<Checker {...props}/>);
+  fireEvent.click(await screen.findByText('Апелляции · 1'));
+  fireEvent.click(screen.getByText('Взять следующую карточку'));
+  await screen.findByText('Последнее решение');
+  fireEvent.change(screen.getByLabelText('Обоснование'), { target: { value: 'Сверено с новой фотографией' } });
+  fireEvent.click(screen.getByLabelText('Исправить ошибку жюри'));
+  fireEvent.click(screen.getByText('Сохранить решение'));
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalled());
+  expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ body: { verdict: 'incorrect', outcome: 'jury-error-corrected' } });
+});
+
 it('opens the next answer after confirmation when no second assignment could be prepared', async () => {
   const { props, api, queue } = context();
   api.command.mockResolvedValueOnce(check(1)).mockResolvedValueOnce(undefined).mockResolvedValueOnce(check(2));

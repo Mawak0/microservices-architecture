@@ -36,7 +36,7 @@ async function call(service,path,method='GET',body,role='system',extra={}){
  return {status:r.status,type:r.headers.get('content-type')||'',operation:r.headers.get('Operation-Id'),operationStatus:r.headers.get('Operation-Status'),operationLocation:r.headers.get('Operation-Location'),bytes,json:()=>bytes.length?JSON.parse(bytes):null};
 }
 async function ok(...args){const r=await call(...args);if(r.status>=400)throw Object.assign(Error(r.bytes.toString()),{status:r.status});return r.json();}
-function gameProfile(g){return {...g,taskIds:g.tasks.map(t=>t.id),taskAssignments:g.tasks.map(t=>({taskId:t.id,taskNumber:t.number})),materialSettings:{answerBlankCount:3,taskCardCount:3,taskCardsShared:g.system==='domino',templateKey:g.system+'/v1',templateParameters:{heading:'Олимпиада · '+g.name}},capabilities:{appealsAllowed:g.system!=='domino',modifiersAllowed:g.system==='bonuses'}};}
+function gameProfile(g){return {...g,taskIds:g.tasks.map(t=>t.id),taskAssignments:g.tasks.map(t=>({taskId:t.id,taskNumber:t.number})),materialSettings:{answerBlankCount:3,taskCardCount:3,taskCardsShared:g.system==='domino',...g.materialSettings,templateKey:g.system+'/v1',templateParameters:{heading:'Олимпиада · '+g.name}},capabilities:{appealsAllowed:g.system!=='domino',modifiersAllowed:g.system==='bonuses'}};}
 async function route(req,res){
  const url=new URL(req.url,base),p=url.pathname;let raw='';for await(const c of req){raw+=c;if(raw.length>25000000)throw Error('Image too large');}const b=raw?JSON.parse(raw):{};
  if(p==='/health')return send(res,200,{ready:true});
@@ -64,8 +64,10 @@ async function route(req,res){
  }
  if(p==='/demo/game'&&req.method==='POST'){
   if(!['bonuses','domino','tic-tac-toe'].includes(b.system))return send(res,422,{message:'Выберите игру'});
+  if(b.materialSettings && (['answerBlankCount','taskCardCount'].some(key=>!Number.isSafeInteger(b.materialSettings[key])||b.materialSettings[key]<0||b.materialSettings[key]>10000)||typeof b.materialSettings.taskCardsShared!=='boolean'))return send(res,422,{message:'Неверные настройки комплекта'});
   const teams = teamNames.map(name => ({ id: randomUUID(), name }));
   const g={id:randomUUID(),teamId:teams[0].id,name:b.name||'Живая демонстрация',teamName:teams[0].name,teams,system:b.system,status:'running',tournamentId:randomUUID(),admissionVersion:1,lateSubmissionAllowed:false,submissionDeadline:new Date(Date.now()+86400000).toISOString(),appealDeadline:new Date(Date.now()+86400000).toISOString(),finishDeadline:new Date(Date.now()+86400000).toISOString(),tasks:[1,2,3].map((n)=>({id:randomUUID(),number:String(n),statement:`Вычислите ${n+1} + ${n+2}`,referenceAnswer:String(2*n+3)}))};
+  if(b.materialSettings)g.materialSettings={answerBlankCount:b.materialSettings.answerBlankCount,taskCardCount:b.materialSettings.taskCardCount,taskCardsShared:b.materialSettings.taskCardsShared};
   state.games.unshift(g);await save();await ok('intake','/intake-sessions/'+g.id,'PUT',{admissionVersion:1});await ok('review','/appeal-quotas/'+g.id,'PUT',{limit:2},'admin');return send(res,201,g);
  }
  if(p==='/demo/deadline'&&req.method==='POST'){
