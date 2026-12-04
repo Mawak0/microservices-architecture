@@ -52,11 +52,14 @@ public interface IIdempotencyRepository
 public sealed record MaterialEvent(string EventId, string Type, DateTimeOffset OccurredAt, string AggregateId,
     string GameId, string? TeamId, string? KitId = null, IReadOnlyList<string>? BlankIds = null,
     string? PrintJobId = null, string? ArtifactUrl = null, string? TemplateKey = null);
+public sealed record OutboxDelivery(MaterialEvent Event, string WorkerToken, int Attempt);
 public interface IOutboxRepository
 {
     Task AddAsync(MaterialEvent message, CancellationToken cancellationToken);
     Task<IReadOnlyList<MaterialEvent>> GetPendingAsync(int limit, CancellationToken cancellationToken);
-    Task MarkDeliveredAsync(string eventId, CancellationToken cancellationToken);
+    Task<OutboxDelivery?> ClaimNextAsync(string workerToken, DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken cancellationToken);
+    Task<bool> CompleteAsync(string eventId, string workerToken, DateTimeOffset now, CancellationToken cancellationToken);
+    Task<bool> RetryAsync(string eventId, string workerToken, DateTimeOffset now, DateTimeOffset retryAt, CancellationToken cancellationToken);
 }
 public interface IEventPublisher { Task PublishAsync(MaterialEvent message, CancellationToken cancellationToken); }
 

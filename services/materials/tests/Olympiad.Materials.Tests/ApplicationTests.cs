@@ -54,9 +54,13 @@ public sealed class ApplicationTests
         var store = new MemoryTransactions(); var publisher = new RecordingPublisher { Unavailable = true };
         var message = new MaterialEvent("event", "KitPrepared", DateTimeOffset.UtcNow, "kit", "game", "team", KitId: "kit");
         await store.ExecuteAsync(async (s, ct) => { await s.Outbox.AddAsync(message, ct); return true; }, default);
-        var processor = new PublishOutbox(store, publisher);
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        var processor = new PublishOutbox(store, publisher, clock);
         await Assert.ThrowsAsync<DependencyUnavailableException>(() => processor.ExecuteAsync(default));
-        publisher.Unavailable = false; Assert.Equal(1, await processor.ExecuteAsync(default)); Assert.Equal(0, await processor.ExecuteAsync(default));
+        publisher.Unavailable = false;
+        Assert.Equal(0, await processor.ExecuteAsync(default));
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        Assert.Equal(1, await processor.ExecuteAsync(default)); Assert.Equal(0, await processor.ExecuteAsync(default));
         Assert.Equal(publisher.Attempts[0], publisher.Attempts[1]);
     }
     [Theory]
