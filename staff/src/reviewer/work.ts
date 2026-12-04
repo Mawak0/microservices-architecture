@@ -1,4 +1,5 @@
 import type { StaffClient } from '../ports';
+import { ApiError } from '../api';
 
 export type Verdict = 'correct' | 'incorrect';
 export type Lane = 'checks' | 'appeals';
@@ -15,11 +16,19 @@ export const verdictText = (value?: Verdict) => value === 'correct' ? 'Верн�
 export const opposite = (value?: Verdict): Verdict => value === 'correct' ? 'incorrect' : 'correct';
 export const latestVerdict = (check: Check) => check.verdict ?? check.history?.at(-1)?.verdict ?? check.originalVerdict;
 export const validLease = (work: Work) => !!work.check.lease && Date.parse(work.check.lease.expiresAt) > Date.now();
+export const sameAssignment = (current: Work | undefined, work: Work) => current?.id === work.id &&
+  current.lane === work.lane && current.check.id === work.check.id &&
+  current.check.lease?.token === work.check.lease?.token && current.check.imageVersion === work.check.imageVersion;
 
 export async function withPhoto(api: StaffClient, work: Work, signal?: AbortSignal): Promise<Work> {
-  const path = work.check.imageRef;
-  if (path && /^\/receipts\/[a-zA-Z0-9_-]+\/image(?:\/versions\/\d+)?$/.test(path)) {
-    try { return { ...work, photo: await api.artifact('intake', path, signal) }; }
+  const { imageRef, receiptId, imageVersion } = work.check;
+  const ref = imageRef?.match(/^\/receipts\/([a-zA-Z0-9_-]+)\/image(?:\/versions\/(\d+))?$/);
+  // Never pair the mutable latest-image alias with an old assignment's version.
+  if (ref?.[1] === receiptId && Number.isSafeInteger(imageVersion) && imageVersion > 0 &&
+      (!ref[2] || Number(ref[2]) === imageVersion)) {
+    try {
+      return { ...work, photo: await api.artifact('intake', '/receipts/' + receiptId + '/image/versions/' + imageVersion, signal) };
+    }
     catch { return work; }
   }
   return work;
@@ -42,5 +51,7 @@ export async function renewOrRelease(api: StaffClient, work: Work, action: 'rene
   });
   if (!value) return work;
   const check = 'check' in value ? value.check : value;
-  return check.lease ? { ...work, check } : work;
+  const updated = { ...work, check, id: 'check' in value ? value.id : check.id };
+  if (action === 'renew' && !sameAssignment(updated, work)) throw new ApiError(409, 'STALE_ASSIGNMENT');
+  return check.lease ? updated : work;
 }

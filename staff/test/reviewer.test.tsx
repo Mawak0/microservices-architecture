@@ -25,7 +25,7 @@ function context(online = true) {
       if (path.startsWith('/review-queues')) return { answers: 3, appeals: 1 };
       if (path.startsWith('/checks/activity')) return { assignments: [], decisions: [check(7, 'checked')], nextOffset: null };
       if (path.startsWith('/checks/search')) return page([check(3, 'checked')]);
-      if (path.startsWith('/retakes')) return page([{ id: 'request-1', checkId: 'check-3', taskNumber: '3', requiresApproval: true }]);
+      if (path.startsWith('/retakes')) return page([{ id: 'request-1', checkId: 'check-3', taskNumber: '3', requiresApproval: true, imageVersion: 2 }]);
       if (path.startsWith('/appeal-quotas')) return { limit: 2, remaining: 1 };
       return check(3, 'checked');
     }),
@@ -73,7 +73,7 @@ it('saves a single keyboard verdict and shows the prepared next card with its ow
   fireEvent.click(screen.getByText('Продолжить проверку'));
   fireEvent.click(screen.getByText('Плохое фото'));
   await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(2));
-  expect(queue.enqueue.mock.calls[1][2]).toMatchObject({ path: '/checks/check-2/retakes', token: 'token-2' });
+  expect(queue.enqueue.mock.calls[1][2]).toMatchObject({ path: '/checks/check-2/retakes', token: 'token-2', body: { revision: 1, imageVersion: 2 } });
 });
 
 it('honors the old verdict in an appeal, requires confirmation, and uses the exact appeal lease', async () => {
@@ -152,10 +152,16 @@ it('releases the current and prepared assignments without issuing verdicts', asy
 it('admin inspects the requested photo version and sends only confirmed changes', async () => {
   const { props, api, queue } = context();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const originalRead = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path === '/checks/check-3'
+    ? Promise.resolve({ ...check(3, 'awaiting-retake'), verdict: 'incorrect' }) : originalRead(service, path));
   render(<Administration {...props}/>);
   fireEvent.click(await screen.findByText('Открыть дело'));
   await screen.findByText('Задача 3 · ревизия 1');
+  await screen.findByAltText('Версия 2');
+  fireEvent.change(screen.getByLabelText('Версия снимка'), { target: { value: '1' } });
   await screen.findByAltText('Версия 1');
+  expect((screen.getByText('Разрешить пересъёмку') as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText('Версия снимка'), { target: { value: '2' } });
   await screen.findByAltText('Версия 2');
   expect(api.artifact).toHaveBeenCalledWith('intake', '/receipts/receipt-3/image/versions/2', expect.anything());
@@ -194,7 +200,7 @@ it('shows the retake action in its section and sends a confirmed request for the
   expect(queue.enqueue).not.toHaveBeenCalled();
   fireEvent.click(action);
   await waitFor(() => expect(queue.enqueue).toHaveBeenCalledExactlyOnceWith('g', 'Запрос пересъёмки', {
-    service: 'review', path: '/checks/check-3/retakes', body: { revision: 1 },
+    service: 'review', path: '/checks/check-3/retakes', body: { revision: 1, imageVersion: 2 },
   }));
   expect(confirm).toHaveBeenLastCalledWith('Запросить пересъёмку бланка (задача 3, Вектор)?');
 
@@ -216,4 +222,51 @@ it('checks claim and lease fences and treats a failed image fetch as unavailable
   api.command.mockResolvedValueOnce(check(1));
   expect((await renewOrRelease(fake, work, 'renew')).check.id).toBe('check-1');
   expect(await nextWork(fake, 'g', 'checks', 'check-1')).toBeUndefined();
+});
+
+it('reports a rejected historical retake and refreshes the selected case before another request', async () => {
+  const { props, api, queue } = context();
+  const originalRead = api.read.getMockImplementation()!;
+  let version = 2;
+  api.read.mockImplementation((service, path) => path.startsWith('/retakes') ? Promise.resolve(page([])) :
+    path === '/checks/check-3' ? Promise.resolve({ ...check(3, 'checked'), imageVersion: version }) : originalRead(service, path));
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const { rerender } = render(<Administration {...props}/>);
+  fireEvent.click(await screen.findByText('Открыть задачу 3'));
+  const action = screen.getByRole<HTMLButtonElement>('button', { name: 'Запросить пересъёмку' });
+  await waitFor(() => expect(action.disabled).toBe(false));
+  fireEvent.change(screen.getByLabelText('Версия снимка'), { target: { value: '1' } });
+  expect(action.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Версия снимка'), { target: { value: '2' } });
+  await waitFor(() => expect(action.disabled).toBe(false));
+  fireEvent.click(action);
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1));
+  const queued = await queue.enqueue.mock.results[0].value;
+  version = 3;
+  rerender(<Administration {...props} jobs={[{ ...queued, state: 'conflict', error: 'IMAGE_VERSION_CONFLICT' }]}/>);
+  expect(action.disabled).toBe(true);
+  await screen.findByText(/Актуальное дело: задача 3, версия снимка 3/);
+  await screen.findByText('Запросить пересъёмку можно только для текущей версии снимка (3).');
+  expect(queue.enqueue).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText('Открыть актуальное дело'));
+  await screen.findByAltText('Версия 3');
+  await waitFor(() => expect(action.disabled).toBe(false));
+});
+
+it('keeps the newer checker card open when an earlier retake is rejected', async () => {
+  const { props, api, queue } = context();
+  const originalRead = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path === '/checks/check-1'
+    ? Promise.resolve({ ...check(1, 'pending'), imageVersion: 3 }) : originalRead(service, path));
+  const { rerender } = render(<Checker {...props}/>);
+  fireEvent.click(await screen.findByText('Взять следующую карточку'));
+  await screen.findByAltText('Бланк задачи 1');
+  expect(api.artifact).toHaveBeenCalledWith('intake', '/receipts/receipt-1/image/versions/2', undefined);
+  fireEvent.click(screen.getByText('Плохое фото'));
+  await screen.findByAltText('Бланк задачи 2');
+  const queued = await queue.enqueue.mock.results[0].value;
+  rerender(<Checker {...props} jobs={[{ ...queued, state: 'conflict', error: 'IMAGE_VERSION_CONFLICT' }]}/>);
+  await screen.findByText(/Актуальное дело: задача 1, версия снимка 3/);
+  expect(screen.getByAltText('Бланк задачи 2')).toBeDefined();
+  expect(queue.enqueue).toHaveBeenCalledTimes(1);
 });

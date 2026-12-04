@@ -137,6 +137,42 @@ try {
   });
   assert.ok(previewResponse.ok(), `QR preview returned ${previewResponse.status()}: ${await previewResponse.text()}`);
   await capture.getByText('· задача ' + game.tasks[0].number, { exact: false }).waitFor();
+  // Until explicit confirmation the exact final photo and key must survive leaving the scan tab,
+  // reopening the page, and opening a second tab (including all IndexedDB state).
+  async function localCapture(page) {
+    return page.evaluate(({ actorId, gameId }) => new Promise((resolve, reject) => {
+      const request = indexedDB.open('olympiad-staff');
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const transaction = db.transaction('drafts');
+        const stored = transaction.objectStore('drafts').get(JSON.stringify([actorId, gameId]));
+        transaction.oncomplete = () => { db.close(); resolve(stored.result); };
+        transaction.onerror = () => { db.close(); reject(transaction.error); };
+      };
+    }), { actorId: 'demo-observer', gameId: game.id });
+  }
+  const originalDraft = await localCapture(capture);
+  assert.ok(originalDraft?.key);
+  assert.equal(originalDraft.scan.imageBase64, filledSheet);
+  assert.equal(originalDraft.scan.qrToken, first.blank.qrToken);
+  assert.equal(submissions.length, 0);
+  await capture.getByRole('button', { name: 'Печать', exact: true }).click();
+  await capture.getByRole('heading', { name: 'Печатные материалы', exact: true }).waitFor();
+  await capture.getByRole('button', { name: 'Приём бланков', exact: true }).click();
+  await capture.getByRole('img', { name: 'Снимок для отправки' }).waitFor();
+  await capture.reload();
+  await capture.getByRole('img', { name: 'Снимок для отправки' }).waitFor();
+  const restored = await localCapture(capture);
+  assert.equal(restored?.key, originalDraft.key);
+  assert.equal(restored?.scan.imageBase64, originalDraft.scan.imageBase64);
+  assert.equal(submissions.length, 0);
+  const unconfirmedTab = await observer.newPage();
+  await selectGame(unconfirmedTab);
+  assert.equal(await unconfirmedTab.getByRole('img', { name: 'Снимок для отправки' }).getAttribute('src'),
+    await capture.getByRole('img', { name: 'Снимок для отправки' }).getAttribute('src'));
+  await unconfirmedTab.close();
+  console.log('PASS Браузер сохранил неподтверждённый оригинал и ключ после переключения раздела, перезагрузки и второй вкладки');
   await capture.getByRole('button', { name: 'Снимок чёткий — отправить' }).click();
   await waitFor('The server did not accept the original submission', () => firstStatus);
   assert.ok(firstStatus < 300, `The original submission returned ${firstStatus}`);
@@ -160,7 +196,7 @@ try {
   await capture.getByText(/Бланк .* · Завершено/).waitFor();
   await otherTab.getByText('Отправка · 0', { exact: true }).waitFor();
   assert.ok(submissions.length >= 2);
-  assert.ok(submissions[0].key);
+  assert.equal(submissions[0].key, originalDraft.key);
   assert.ok(submissions.every(entry => entry.key === submissions[0].key && entry.body === submissions[0].body));
   const receipts = await api(demo + '/api/intake/receipts?gameId=' + game.id);
   assert.deepEqual(receipts.items.map(receipt => receipt.blankId), [first.blank.id]);

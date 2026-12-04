@@ -4,7 +4,8 @@ import type { Workstation } from '../app';
 import { message } from '../messages';
 import { filterUrl, useQuery } from '../query';
 import { Photo } from './photo';
-import { latestVerdict, nextWork, opposite, renewOrRelease, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
+import { pending, retakeCheckId, retakeJobs, RetakeConflicts } from './retake-request';
+import { latestVerdict, nextWork, opposite, renewOrRelease, sameAssignment, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
 
 interface Counts { answers: number; appeals: number }
 interface PendingTransition { key: string; completedWork: string; lane: Lane }
@@ -23,11 +24,14 @@ export function Checker({ api, game, queue, online, jobs }: Workstation) {
   const action = useRef(false);
   const mounted = useRef(true);
   const next = useRef<Promise<Work | undefined> | undefined>(undefined);
+  const handledRetakeConflicts = useRef(new Set<string>());
 
   const activityPath = filterUrl('/checks/activity', { gameId: game.id, offset: recentOffset, limit: 12 });
   const activity = useQuery(signal => api.read<Activity>('review', activityPath, signal), [api, activityPath, online, jobs]);
   const counts = useQuery(signal => api.read<Counts>('review', filterUrl('/review-queues', { gameId: game.id }), signal),
     [api, game.id, online, jobs], 10_000);
+  const retakes = retakeJobs(jobs, game.id);
+  const checkerRetakes = retakeJobs(jobs, game.id, true);
 
   useEffect(() => {
     mounted.current = true;
@@ -45,7 +49,7 @@ export function Checker({ api, game, queue, online, jobs }: Workstation) {
     const timer = window.setInterval(() => {
       if (!validLease(work) || action.current) return;
       void renewOrRelease(api, work, 'renew').then(updated =>
-        show(current => current?.id === updated.id ? updated : current), problem => fail(message(problem)));
+        show(current => sameAssignment(current, work) ? updated : current), problem => fail(message(problem)));
     }, 20_000);
     return () => clearInterval(timer);
   }, [api, work, paused, online]);
@@ -61,8 +65,11 @@ export function Checker({ api, game, queue, online, jobs }: Workstation) {
   }
 
   async function pick(exclude?: string) {
-    const own = lane === 'checks' ? activity.data?.assignments.find(check =>
-      check.id !== exclude && check.lease && check.status === 'checking' && Date.parse(check.lease.expiresAt) > Date.now()) : undefined;
+    // After a retake attempt, a cached activity snapshot may still contain the old lease.
+    const current = retakes.length ? await api.read<Activity>('review', activityPath, AbortSignal.timeout(8_000)) : activity.data;
+    const own = lane === 'checks' ? current?.assignments.find(check =>
+      check.id !== exclude && check.lease && check.status === 'checking' && Date.parse(check.lease.expiresAt) > Date.now() &&
+      !checkerRetakes.some(job => pending(job) && retakeCheckId(job.path) === check.id && job.token === check.lease?.token)) : undefined;
     const item = own ? await withPhoto(api, { id: own.id, lane, check: own }) : await nextWork(api, game.id, lane, exclude);
     if (mounted.current) {
       show(item);
@@ -80,6 +87,24 @@ export function Checker({ api, game, queue, online, jobs }: Workstation) {
   }
 
   const result = transition && jobs.find(job => job.key === transition.key);
+  useEffect(() => {
+    if (busy) return;
+    const failures = checkerRetakes.filter(job => job.state === 'conflict' && !handledRetakeConflicts.current.has(job.key));
+    if (!failures.length) return;
+    failures.forEach(job => handledRetakeConflicts.current.add(job.key));
+    activity.reload();
+    counts.reload();
+    // Do not replace a new card which has already been acquired or prefetched.
+    if (work && failures.some(job => retakeCheckId(job.path) === work.check.id &&
+        job.token === work.check.lease?.token &&
+        ((job.body as { imageVersion?: number } | undefined)?.imageVersion ?? 1) === work.check.imageVersion)) {
+      next.current = undefined;
+      show(undefined);
+      setStatus('');
+      pause(false);
+    }
+  }, [jobs, work, busy, activity.reload, counts.reload]);
+
   useEffect(() => {
     if (!transition || busy || !result) return;
     if (result.state === 'conflict') {
@@ -108,7 +133,7 @@ export function Checker({ api, game, queue, online, jobs }: Workstation) {
       const token = work.check.lease!.token;
       let command: Command;
       if (verdict === 'retake') command = { service: 'review', path: '/checks/' + work.check.id + '/retakes', token,
-        body: { revision: work.check.revision } };
+        body: { revision: work.check.revision, imageVersion: work.check.imageVersion } };
       else if (work.lane === 'appeals') command = { service: 'review', path: '/appeals/' + work.id + '/resolve', token,
         body: { outcome: verdict === 'upheld' ? 'upheld' : 'jury-error-corrected', reason: reason.trim(),
           ...(verdict === 'upheld' ? {} : { verdict: opposite(latestVerdict(work.check)) }) } };
@@ -161,6 +186,7 @@ export function Checker({ api, game, queue, online, jobs }: Workstation) {
       <button className="quiet" disabled={!work} onClick={() => pause(value => !value)}>{paused ? 'Продолжить проверку' : 'Пауза'}</button>
     </div>
     {error && <p role="alert">{error}</p>}
+    <RetakeConflicts api={api} jobs={checkerRetakes} online={online}/>
     {status && <p role="status">{status}</p>}
     {!work ? <section className="panel"><button disabled={!online || busy} onClick={() => void run(async () => {
       continueAfter(undefined);

@@ -15,6 +15,7 @@ export interface Workstation {
   jobs: Job[];
   online: boolean;
   setDirty(value: boolean): void;
+  setCaptureUnsafe?(value: boolean): void;
 }
 
 export interface Area {
@@ -71,6 +72,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const [section, open] = useState('');
   const [jobs, setJobs] = useState<Job[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [captureUnsafe, setCaptureUnsafe] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [failure, setFailure] = useState<string>();
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -124,7 +126,18 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
     };
   }, [actor, queue]);
 
+  useEffect(() => {
+    if (!captureUnsafe) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [captureUnsafe]);
+
   function changeGame(id: string) {
+    if (captureUnsafe) return;
     const pending = jobs.some(job => job.gameId === gameId && ['queued', 'accepted'].includes(job.state));
     if ((dirty || pending) && !window.confirm('Есть незавершённая работа. Сменить игру?')) return;
     setDirty(false);
@@ -133,6 +146,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   }
 
   async function logout() {
+    if (captureUnsafe) return;
     if (dirty && !window.confirm('У вас открыт несохранённый снимок. Выйти?')) return;
     try {
       const result = await fetch('/auth/logout', { method: 'POST' });
@@ -145,9 +159,9 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
 
   return <>
     <header className="topbar">
-      <a className="brand" href="/">Кабинет олимпиады</a>
+      <a className="brand" href="/" onClick={e => { if (captureUnsafe) e.preventDefault(); }}>Кабинет олимпиады</a>
       <label className="game-picker">Игра
-        <select value={gameId} onChange={e => changeGame(e.target.value)} disabled={games.length === 0}>
+        <select value={gameId} onChange={e => changeGame(e.target.value)} disabled={captureUnsafe || games.length === 0}>
           <option value="" disabled>Выберите игру</option>
           {directory.tournaments.map(tournament => <optgroup key={tournament.id} label={tournament.name}>
             {tournament.games.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -155,11 +169,11 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
         </select>
       </label>
       <span className="status" role="status">{online ? 'Онлайн' : 'Нет связи'}</span>
-      <button className="quiet" onClick={() => void logout()}>Выйти</button>
+      <button className="quiet" disabled={captureUnsafe} onClick={() => void logout()}>Выйти</button>
     </header>
     <div className="layout">
       <nav aria-label="Рабочие места">
-        {visible.map(area => <button key={area.id} onClick={() => open(area.id)}
+        {visible.map(area => <button key={area.id} disabled={captureUnsafe} onClick={() => { if (!captureUnsafe) open(area.id); }}
           aria-current={active?.id === area.id ? 'page' : undefined}>{area.title}</button>)}
       </nav>
       <main className="content">
@@ -167,7 +181,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
         {sessionExpired ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
           : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
               game={game} api={gameApi} queue={queue} drafts={store} jobs={gameJobs}
-              online={online} setDirty={setDirty}/>
+              online={online} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe}/>
             : active ? <section className="panel stack">
                 <h1>{active.title}</h1>
                 <p>{games.length > 0 ? 'Выберите игру в верхней панели.' : 'Нет доступных игр.'}</p>

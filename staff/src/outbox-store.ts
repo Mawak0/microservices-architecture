@@ -1,12 +1,39 @@
-import type { Job, JobStore } from './queue';
+import { ApiError } from './api';
 import type { CaptureDraft, CaptureDrafts } from './ports';
+import type { Job, JobStore } from './queue';
+
+const draftKey = (actorId: string, gameId: string) => JSON.stringify([actorId, gameId]);
+const sameRecord = (current?: Job, previous?: Job) => !!current && !!previous &&
+  current.actorId === previous.actorId && current.gameId === previous.gameId &&
+  current.key === previous.key && (current.localVersion ?? 0) === (previous.localVersion ?? 0);
+const pending = (job: Job) => job.state === 'queued' || job.state === 'accepted';
+
+function samePhoto(first: CaptureDraft, second: CaptureDraft) {
+  const a = first.scan, b = second.scan;
+  return a.qrToken === b.qrToken && a.imageBase64 === b.imageBase64 &&
+    a.imageMediaType === b.imageMediaType && a.url === b.url &&
+    first.retake?.id === second.retake?.id && first.retake?.checkId === second.retake?.checkId &&
+    first.retake?.receiptId === second.retake?.receiptId;
+}
+
+function matchesCapture(job: Job, draft: CaptureDraft) {
+  const body = job.body as { qrToken?: string; imageBase64?: string; imageMediaType?: string;
+    legibilityConfirmed?: boolean; gameId?: string; checkId?: string; retakeId?: string } | undefined;
+  return job.service === 'intake' && (job.method ?? 'POST') === 'POST' &&
+    body?.legibilityConfirmed === true && body.qrToken === draft.scan.qrToken &&
+    body.imageBase64 === draft.scan.imageBase64 && body.imageMediaType === draft.scan.imageMediaType &&
+    (draft.retake
+      ? job.path === '/receipts/' + encodeURIComponent(draft.retake.receiptId) + '/retakes' &&
+        body.checkId === draft.retake.checkId && body.retakeId === draft.retake.id
+      : job.path === '/receipts' && body.gameId === job.gameId);
+}
 
 export class OutboxStore implements JobStore, CaptureDrafts {
   private readonly opened: Promise<IDBDatabase>;
 
   constructor(factory: IDBFactory = indexedDB, name = 'olympiad-staff') {
     this.opened = new Promise((resolve, reject) => {
-      const open = factory.open(name, 2);
+      const open = factory.open(name, 3);
       open.onupgradeneeded = () => {
         if (!open.result.objectStoreNames.contains('operations')) {
           const store = open.result.createObjectStore('operations', { keyPath: 'key' });
@@ -21,45 +48,131 @@ export class OutboxStore implements JobStore, CaptureDrafts {
   }
 
   list(actorId: string): Promise<Job[]> {
-    return this.run('readonly', store => store.index('actor').getAll(actorId));
+    return this.read('operations', store => store.index('actor').getAll(actorId));
   }
 
-  put(job: Job, consumeDraft = false): Promise<IDBValidKey> {
-    return this.run('readwrite', (store, transaction) => {
-      if (consumeDraft) {
-        const drafts = transaction.objectStore('drafts');
-        const key = JSON.stringify([job.actorId, job.gameId]);
+  create(job: Job, consumeDraft = false): Promise<Job> {
+    return this.write<Job>(consumeDraft ? ['operations', 'drafts'] : ['operations'], (tx, done, fail) => {
+      const store = tx.objectStore('operations');
+      const existing = store.get(job.key);
+      existing.onsuccess = () => {
+        const prior = existing.result as Job | undefined;
+        if (prior) {
+          if (prior.actorId !== job.actorId || prior.gameId !== job.gameId ||
+              prior.service !== job.service || prior.path !== job.path ||
+              (prior.method ?? 'POST') !== (job.method ?? 'POST') ||
+              prior.state !== 'done' && (prior.token !== job.token || JSON.stringify(prior.body) !== JSON.stringify(job.body))) {
+            return fail(new ApiError(409, 'IDEMPOTENCY_KEY_REUSED'));
+          }
+          return done(prior);
+        }
+
+        if (!consumeDraft) {
+          store.add(job);
+          return done(job);
+        }
+
+        const drafts = tx.objectStore('drafts');
+        const key = draftKey(job.actorId, job.gameId);
         const current = drafts.get(key);
-        current.onsuccess = () => { if (current.result?.key === job.key) drafts.delete(key); };
-      }
-      return store.put(job);
-    }, consumeDraft ? ['operations', 'drafts'] : ['operations']);
+        current.onsuccess = () => {
+          const draft = current.result as CaptureDraft | undefined;
+          if (draft?.key !== job.key || draft.validationError || !matchesCapture(job, draft))
+            return fail(new ApiError(409, 'STALE_DRAFT'));
+          store.add(job);
+          drafts.delete(key);
+          done(job);
+        };
+      };
+    });
+  }
+
+  update(previous: Job, job: Job): Promise<boolean> {
+    return this.write<boolean>(['operations'], (tx, done) => {
+      const store = tx.objectStore('operations');
+      const request = store.get(previous.key);
+      request.onsuccess = () => {
+        const current = request.result as Job | undefined;
+        if (!current || !sameRecord(current, previous) || !sameRecord(previous, job) || !pending(current)) return done(false);
+        store.put({ ...job, localVersion: (previous.localVersion ?? 0) + 1 });
+        done(true);
+      };
+    });
   }
 
   loadDraft(actorId: string, gameId: string): Promise<CaptureDraft | undefined> {
-    return this.run('readonly', store => store.get(JSON.stringify([actorId, gameId])), ['drafts']);
+    return this.read('drafts', store => store.get(draftKey(actorId, gameId)));
   }
 
-  saveDraft(actorId: string, gameId: string, draft: CaptureDraft) {
-    return this.run('readwrite', store => store.put(draft, JSON.stringify([actorId, gameId])), ['drafts']);
+  saveDraft(actorId: string, gameId: string, draft: CaptureDraft, expectedKey?: string, expectedVersion = 0): Promise<boolean> {
+    return this.write<boolean>(['drafts', 'operations'], (tx, done) => {
+      const drafts = tx.objectStore('drafts');
+      const key = draftKey(actorId, gameId);
+      const current = drafts.get(key);
+      current.onsuccess = () => {
+        const saved = current.result as CaptureDraft | undefined;
+        if (saved?.key !== expectedKey ||
+            (saved && (draft.key !== expectedKey || (saved.localVersion ?? 0) !== expectedVersion ||
+              !samePhoto(saved, draft)))) return done(false);
+        const operation = tx.objectStore('operations').get(draft.key);
+        operation.onsuccess = () => {
+          if (operation.result) return done(false);
+          drafts.put(saved ? { ...draft, localVersion: expectedVersion + 1 } : draft, key);
+          done(true);
+        };
+      };
+    });
   }
 
-  clearDraft(actorId: string, gameId: string) {
-    return this.run('readwrite', store => store.delete(JSON.stringify([actorId, gameId])), ['drafts']);
+  clearDraft(actorId: string, gameId: string, expectedKey: string): Promise<boolean> {
+    return this.write<boolean>(['drafts'], (tx, done) => {
+      const drafts = tx.objectStore('drafts');
+      const key = draftKey(actorId, gameId);
+      const current = drafts.get(key);
+      current.onsuccess = () => {
+        if (current.result?.key !== expectedKey) return done(false);
+        drafts.delete(key);
+        done(true);
+      };
+    });
   }
 
-  delete(key: string): Promise<undefined> {
-    return this.run('readwrite', store => store.delete(key));
+  delete(job: Job): Promise<boolean> {
+    return this.write<boolean>(['operations'], (tx, done) => {
+      const store = tx.objectStore('operations');
+      const current = store.get(job.key);
+      current.onsuccess = () => {
+        if (!sameRecord(current.result, job) || pending(current.result)) return done(false);
+        store.delete(job.key);
+        done(true);
+      };
+    });
   }
 
-  private async run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore, transaction: IDBTransaction) => IDBRequest<T>, stores = ['operations']): Promise<T> {
+  private async read<T>(name: string, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     const database = await this.opened;
     return new Promise((resolve, reject) => {
-      const transaction = database.transaction(stores, mode);
-      const request = action(transaction.objectStore(stores[0]), transaction);
+      const transaction = database.transaction(name, 'readonly');
+      const request = action(transaction.objectStore(name));
       transaction.oncomplete = () => resolve(request.result);
       transaction.onabort = () => reject(transaction.error);
       transaction.onerror = () => reject(transaction.error);
+    });
+  }
+
+  private async write<T>(names: string[], action: (transaction: IDBTransaction, done: (result: T) => void,
+    fail: (error: unknown) => void) => void): Promise<T> {
+    const database = await this.opened;
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(names, 'readwrite', { durability: 'strict' });
+      let result: T;
+      let failure: unknown;
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => reject(failure ?? transaction.error);
+      transaction.onerror = () => reject(failure ?? transaction.error);
+      const fail = (error: unknown) => { failure = error; transaction.abort(); };
+      try { action(transaction, value => { result = value; }, fail); }
+      catch (error) { fail(error); }
     });
   }
 }

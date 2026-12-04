@@ -14,13 +14,15 @@ export interface PendingActions {
 }
 export interface CaptureDraft {
   key: string;
+  localVersion?: number;
   scan: { qrToken: string; imageBase64: string; imageMediaType: 'image/png' | 'image/jpeg'; url: string };
   retake?: { id: string; checkId: string; receiptId: string; blankId: string; teamId: string; taskNumber: string;
     requiresApproval: boolean; approved: boolean; imageVersion: number };
   blank?: { blankId: string; teamId: string; taskNumber: string; modifier?: { kind: string; value: number } };
+  validationError?: string;
 }
 export interface CaptureDrafts {
   loadDraft(actorId: string, gameId: string): Promise<CaptureDraft | undefined>;
-  saveDraft(actorId: string, gameId: string, draft: CaptureDraft): Promise<unknown>;
-  clearDraft(actorId: string, gameId: string): Promise<unknown>;
+  saveDraft(actorId: string, gameId: string, draft: CaptureDraft, expectedKey?: string, expectedVersion?: number): Promise<boolean>;
+  clearDraft(actorId: string, gameId: string, key: string): Promise<boolean>;
 }

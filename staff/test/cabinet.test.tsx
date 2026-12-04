@@ -69,9 +69,9 @@ it('opens each administrator section immediately when the catalog contains one g
 
 it('returns to login and does not show another profile’s queue', async () => {
   const store = new OutboxStore();
-  await store.put({ actorId: 'other', gameId: 'g', key: 'foreign', path: '/receipts', service: 'intake',
+  await store.create({ actorId: 'other', gameId: 'g', key: 'foreign', path: '/receipts', service: 'intake',
     state: 'conflict', label: 'Чужой бланк', createdAt: 0 });
-  await store.put({ actorId: 'self', gameId: 'g', key: 'mine', path: '/receipts', service: 'intake',
+  await store.create({ actorId: 'self', gameId: 'g', key: 'mine', path: '/receipts', service: 'intake',
     state: 'conflict', label: 'Мой бланк', error: 'QR_UNREADABLE', createdAt: 0 });
   const sender = vi.fn(async (path: string) => path === '/api/session'
     ? answer({ id: 'self', roles: ['observer', 'checker'] }) : answer(directory));
