@@ -541,11 +541,28 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "gameId",
+            "in": "query",
+            "description": "Шлюз передаёт проверенную игру. Если операция относится к другой игре или её игра неизвестна, сервис возвращает 404.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Состояние, число попыток, следующая попытка, причина отказа и идентификатор результата. Без тела исходного запроса и секретов.",
+            "headers": {
+              "Operation-Game-Verified": {
+                "description": "Возвращается со значением true после проверки переданного gameId.",
+                "schema": {
+                  "type": "string",
+                  "enum": ["true"]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -631,6 +648,17 @@
                   },
                   "qrToken": {
                     "type": "string"
+                  },
+                  "retake": {
+                    "type": "object",
+                    "description": "Проверка оригинального бланка и действующего запроса на пересъёмку",
+                    "required": ["receiptId", "checkId", "retakeId"],
+                    "properties": {
+                      "receiptId": { "type": "string" },
+                      "checkId": { "type": "string" },
+                      "retakeId": { "type": "string" }
+                    },
+                    "additionalProperties": false
                   }
                 }
               }
@@ -644,8 +672,11 @@
           "403": {
             "description": "Недостаточно прав"
           },
+          "404": {
+            "description": "Бланк или запрос пересъёмки отсутствует"
+          },
           "409": {
-            "description": "Приём закрыт или бланк уже принят"
+            "description": "Приём закрыт, бланк уже принят или запрос пересъёмки устарел"
           },
           "422": {
             "description": "Некорректный QR или игра"

@@ -22,6 +22,25 @@ CREATE TABLE IF NOT EXISTS outbox (
 event_id TEXT PRIMARY KEY, message TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY
 );
 
+-- Delivery metadata is separate from the immutable event payload (also on upgrade).
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS game_id TEXT;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS case_id TEXT;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ NOT NULL DEFAULT '-infinity';
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS worker_token UUID;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+UPDATE outbox o SET game_id=o.message::jsonb #>> '{data,gameId}',
+    case_id=CASE WHEN o.message::jsonb->>'type'='AllChecksCompleted' THEN NULL ELSE
+        COALESCE(o.message::jsonb #>> '{data,checkId}',
+            (SELECT a.check_id FROM appeals a WHERE a.id=o.message::jsonb #>> '{data,appealId}'))
+        END
+WHERE o.game_id IS NULL;
+ALTER TABLE outbox ALTER COLUMN game_id SET NOT NULL;
+CREATE INDEX IF NOT EXISTS outbox_pending_order ON outbox(arrival_order) WHERE published=0;
+CREATE INDEX IF NOT EXISTS outbox_pending_game ON outbox(game_id,arrival_order) WHERE published=0;
+CREATE INDEX IF NOT EXISTS outbox_pending_case ON outbox(game_id,case_id,arrival_order) WHERE published=0;
+CREATE INDEX IF NOT EXISTS outbox_pending_barrier ON outbox(game_id,arrival_order) WHERE published=0 AND case_id IS NULL;
+
 ALTER TABLE checks ADD COLUMN IF NOT EXISTS queue_stage INTEGER;
 ALTER TABLE checks ADD COLUMN IF NOT EXISTS assigned_actor TEXT;
 ALTER TABLE checks ADD COLUMN IF NOT EXISTS assignment_until TIMESTAMPTZ;

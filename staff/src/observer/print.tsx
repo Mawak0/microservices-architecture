@@ -6,7 +6,7 @@ import { can, type Page } from '../types';
 import { Subjects } from './lookup';
 
 interface Blank { id: string; number: number; taskNumber: string }
-interface Kit { id: string; blankIds: string[] }
+interface Kit { id: string; blankIds: string[]; taskCardCount: number; taskCardsShared: boolean }
 interface PrintJob { id: string; status: string }
 
 export function download(blob: Blob, filename: string) {
@@ -24,12 +24,14 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
   const [selected, select] = useState<string[]>([]);
   const [taskCards, showCards] = useState(true);
   const [offset, setOffset] = useState(0);
+  const [printOffset, setPrintOffset] = useState(0);
   const [problem, setProblem] = useState('');
+  const [notice, setNotice] = useState('');
   const [working, setWorking] = useState(false);
   const [count, setCount] = useState(1);
   const [modifier, setModifier] = useState('');
   const list = useQuery(signal => api.read<Page<PrintJob>>('materials',
-    filterUrl('/print-jobs', { gameId: game.id, teamId: team }), signal), [api, game.id, team, jobs, online]);
+    filterUrl('/print-jobs', { gameId: game.id, teamId: team, offset: printOffset, limit: 30 }), signal), [api, game.id, team, printOffset, jobs, online]);
   const blanks = useQuery(signal => api.read<Page<Blank>>('materials',
     filterUrl('/blanks', { gameId: game.id, teamId: team, taskId: task, offset, limit: 25 }), signal),
   [api, game.id, team, task, offset, jobs, online]);
@@ -49,6 +51,7 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
   }
 
   function prepare(blankIds: string[]) {
+    if (!team && !can(actor, 'admin')) { setProblem('Для печати выберите команду.'); return Promise.resolve(); }
     const taskIds = taskCards ? (task ? [task] : game.tasks.map(item => item.id)) : [];
     return enqueue('Печатные материалы', '/print-jobs', { gameId: game.id, teamId: team || null, blankIds, taskIds });
   }
@@ -57,8 +60,10 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
     const kits = await api.read<Page<Kit>>('materials', filterUrl('/kits', { gameId: game.id, teamId: team }));
     if (!kits.items.length) { setProblem('Комплект команды ещё не выпущен.'); return; }
     const kit = await api.read<Kit>('materials', '/kits/' + encodeURIComponent(kits.items[0].id));
+    setNotice(kit.taskCardsShared ? 'В комплект включены бланки команды. Общие карточки задач печатаются отдельно через выбор условий.' : 'Количество карточек берётся из настроек комплекта.');
+    if (!kit.blankIds.length && (kit.taskCardsShared || kit.taskCardCount === 0)) { setProblem('В комплекте нет индивидуальных материалов. Выберите условия задач для отдельной печати.'); return; }
     await enqueue('Комплект команды', '/print-jobs', { gameId: game.id, teamId: team,
-      blankIds: kit.blankIds, taskIds: game.tasks.map(item => item.id) });
+      kitId: kits.items[0].id, blankIds: [], taskIds: [] });
   }
 
   async function issue() {
@@ -73,13 +78,15 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
       <h1>Печатные материалы</h1>
       <div className="row">
         <Subjects game={game} team={team} task={task}
-          setTeam={value => { setTeam(value); setOffset(0); select([]); }}
+          setTeam={value => { setTeam(value); setOffset(0); setPrintOffset(0); select([]); }}
           setTask={value => { setTask(value); setOffset(0); select([]); }}/>
       </div>
       {problem && <p role="alert">{problem}</p>}
+      {notice && <p role="status">{notice}</p>}
       {blanks.error != null && <p role="status">Список бланков недоступен.</p>}
       <fieldset>
         <legend>Бланки в PDF</legend>
+        {blanks.data?.items.length === 0 && blanks.error == null && <p>Бланки по этим фильтрам не найдены.</p>}
         {(blanks.data?.items ?? []).map(blank => <label key={blank.id}>
           <input type="checkbox" checked={selected.includes(blank.id)}
             onChange={e => select(e.target.checked ? [...selected, blank.id] : selected.filter(id => id !== blank.id))}/>
@@ -90,9 +97,10 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
       <div className="row">
         {offset > 0 && <button className="quiet" onClick={() => setOffset(offset - 25)}>Предыдущие бланки</button>}
         {blanks.data?.nextOffset != null && <button className="quiet" onClick={() => setOffset(blanks.data!.nextOffset!)}>Следующие бланки</button>}
-        <button disabled={working || !selected.length && !taskCards} onClick={() => void safely(() => prepare(selected))}>Подготовить PDF</button>
+        <button disabled={working || !selected.length && !taskCards || !team && !can(actor, 'admin')} onClick={() => void safely(() => prepare(selected))}>Подготовить PDF</button>
         <button className="quiet" disabled={working || !team || !online} onClick={() => void safely(entireKit)}>Весь комплект</button>
       </div>
+      {!team && !can(actor, 'admin') && <p role="status">Для печати выберите команду.</p>}
       {can(actor, 'admin') && <fieldset className="stack">
         <legend>Выпуск бланков</legend>
         <button className="quiet" disabled={working || !team} onClick={() => {
@@ -110,6 +118,7 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
       <h2>Задания печати</h2>
       <button className="quiet" onClick={list.reload}>Обновить список</button>
       {list.error != null && <p role="status">Список печати недоступен.</p>}
+      {list.data?.items.length === 0 && list.error == null && <p>Заданий печати пока нет.</p>}
       <ul className="records">{list.data?.items.map(job => <li key={job.id}>
         <span>{job.id.slice(0, 8)} · {job.status === 'completed' ? 'PDF готов' : job.status === 'failed' ? 'Ошибка подготовки' : 'Готовится'}</span>
         {job.status === 'completed' && <button className="quiet" disabled={working || !online} onClick={() => void safely(async () => {
@@ -117,6 +126,10 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
           download(pdf, 'olympiad-' + job.id + '.pdf');
         })}>Скачать PDF</button>}
       </li>)}</ul>
+      <div className="row">
+        {printOffset > 0 && <button className="quiet" onClick={() => setPrintOffset(printOffset - 30)}>Предыдущие PDF</button>}
+        {list.data?.nextOffset != null && <button className="quiet" onClick={() => setPrintOffset(list.data!.nextOffset!)}>Следующие PDF</button>}
+      </div>
     </section>
   </div>;
 }

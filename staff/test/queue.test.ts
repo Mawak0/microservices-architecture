@@ -1,13 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
-import { ApiError, json, StaffApi } from '../src/api';
+import { ApiError, json, pendingOperation, StaffApi } from '../src/api';
 import { message } from '../src/messages';
 import { OutboxStore } from '../src/outbox-store';
+import type { CaptureDraft } from '../src/ports';
 import { advance, OperationQueue, type Job } from '../src/queue';
 
+const draft: CaptureDraft = { key: 'same-key',
+  scan: { qrToken: 'qr', imageBase64: 'AA==', imageMediaType: 'image/png', url: 'data:image/png;base64,AA==' } };
 const job: Job = {
   actorId: 'olga', gameId: 'game-2', key: 'same-key', service: 'intake', path: '/receipts',
-  state: 'queued', body: { photo: 'original' }, label: 'Бланк', createdAt: 0,
+  state: 'queued', body: { gameId: 'game-2', qrToken: draft.scan.qrToken, imageBase64: draft.scan.imageBase64,
+    imageMediaType: draft.scan.imageMediaType, legibilityConfirmed: true }, label: 'Бланк', createdAt: 0,
 };
 const response = (body: unknown, init?: ResponseInit) => new Response(JSON.stringify(body), init);
 const mock = () => ({
@@ -16,6 +20,22 @@ const mock = () => ({
 });
 
 describe('outbox', () => {
+  it('isolates capture drafts by user and game and atomically replaces a draft with an outgoing command', async () => {
+    const factory = new IDBFactory();
+    const store = new OutboxStore(factory);
+    await store.saveDraft('olga', 'game-2', draft);
+    expect(await store.loadDraft('other', 'game-2')).toBeUndefined();
+    expect(await store.loadDraft('olga', 'another-game')).toBeUndefined();
+    const reopened = new OutboxStore(factory);
+    expect(await reopened.loadDraft('olga', 'game-2')).toEqual(draft);
+    const queue = new OperationQueue({ ...mock(), actorId: 'olga' }, reopened);
+    const pending = await queue.enqueue('game-2', 'Снимок', job, true);
+    expect(await store.loadDraft('olga', 'game-2')).toBeUndefined();
+    expect(await queue.list()).toHaveLength(1);
+    await store.saveDraft('olga', 'game-2', { ...draft, key: 'newer-capture' });
+    expect(await store.update(pending, { ...pending, state: 'done', body: undefined })).toBe(true);
+    expect((await store.loadDraft('olga', 'game-2'))?.key).toBe('newer-capture');
+  });
   it('reloads by account, repeats the same command after an interruption, and stores no body on completion', async () => {
     const factory = new IDBFactory();
     const client = { ...mock(), actorId: 'olga' };
@@ -50,11 +70,14 @@ describe('outbox', () => {
     expect(accepted.state).toBe('accepted');
     server.read.mockResolvedValueOnce({ status: 'Running' });
     expect(await advance(accepted, server)).toEqual(accepted);
+    expect(server.read).toHaveBeenLastCalledWith('intake', '/operations/server-1', expect.anything(), job.gameId);
     expect((await advance(accepted, server)).resultId).toBe('receipt-1');
     server.read.mockResolvedValueOnce({ status: 'Failed', lastError: 'ASSIGNMENT_EXPIRED' });
     expect(await advance(accepted, server)).toMatchObject({ state: 'conflict', error: 'ASSIGNMENT_EXPIRED' });
     server.read.mockRejectedValueOnce(new ApiError(404, 'MISSING'));
-    expect(await advance(accepted, server)).toMatchObject({ state: 'queued', operation: undefined });
+    expect(await advance(accepted, server)).toMatchObject({
+      state: 'queued', operation: undefined, gameId: job.gameId, key: job.key, body: job.body,
+    });
     server.submit.mockResolvedValueOnce(response({ code: 'SESSION_CHANGED' }, { status: 409 }));
     expect(await advance(job, server)).toBe(job);
     server.submit.mockResolvedValueOnce(response({ code: 'REVISION_CONFLICT' }, { status: 409 }));
@@ -109,4 +132,154 @@ it('replays a pending assignment with the original key until the allocated card 
   const [first, last] = send.mock.calls.map(([, options]) => options);
   expect(new Headers(first?.headers).get('Idempotency-Key')).toBe(new Headers(last?.headers).get('Idempotency-Key'));
   expect(first?.body).toBe(last?.body);
+});
+
+it('uses compare-and-swap for the original capture, preview metadata and its atomic promotion', async () => {
+  const factory = new IDBFactory();
+  const first = new OutboxStore(factory), second = new OutboxStore(factory);
+  const actor = job.actorId, game = job.gameId;
+  const replacement = { ...draft, key: 'different-key', scan: { ...draft.scan, qrToken: 'other' } };
+  const results = await Promise.all([first.saveDraft(actor, game, draft), second.saveDraft(actor, game, replacement)]);
+  expect(results).toContain(true);
+  expect(results).toContain(false);
+  const saved = (await second.loadDraft(actor, game))!;
+  if (saved.key !== draft.key) {
+    expect(await first.clearDraft(actor, game, saved.key)).toBe(true);
+    expect(await second.saveDraft(actor, game, draft)).toBe(true);
+  }
+  expect(await first.saveDraft(actor, game, { ...draft, scan: replacement.scan }, draft.key)).toBe(false);
+
+  expect(await first.saveDraft(actor, game, { ...draft, validationError: 'RETAKE_CONFLICT' }, draft.key)).toBe(true);
+  expect(await second.saveDraft(actor, game, { ...draft, blank: { blankId: 'b', taskNumber: '1', teamId: 't' } }, draft.key)).toBe(false);
+  expect(await second.loadDraft(actor, game)).toMatchObject({ key: draft.key, scan: draft.scan, localVersion: 1, validationError: 'RETAKE_CONFLICT' });
+  await expect(second.create(job, true)).rejects.toMatchObject({ code: 'STALE_DRAFT' });
+  expect(await first.saveDraft(actor, game, draft, draft.key, 1)).toBe(true);
+  await expect(second.create({ ...job, body: { ...job.body, imageBase64: 'DIFFERENT' } }, true))
+    .rejects.toMatchObject({ code: 'STALE_DRAFT' });
+  expect(await first.loadDraft(actor, game)).toMatchObject({ key: draft.key, scan: draft.scan });
+  expect(await first.list(actor)).toEqual([]);
+
+  const entries = await Promise.all([first.create(job, true), second.create(job, true)]);
+  expect(entries[0]).toEqual(entries[1]);
+  expect(await first.loadDraft(actor, game)).toBeUndefined();
+  expect(await second.saveDraft(actor, game, draft, draft.key, 2)).toBe(false);
+  expect(await first.saveDraft(actor, game, replacement)).toBe(true);
+  expect(await second.clearDraft(actor, game, draft.key)).toBe(false);
+  expect(await first.loadDraft(actor, game)).toEqual(replacement);
+  await expect(second.create({ ...job, gameId: 'different-game' }, true))
+    .rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
+  expect(await first.list(actor)).toHaveLength(1);
+});
+
+it('checks the original retake selection before promoting its photo', async () => {
+  const store = new OutboxStore(new IDBFactory());
+  const retake = { id: 'r1', checkId: 'c1', receiptId: 'receipt-1', blankId: 'blank-1', teamId: 'team',
+    taskNumber: '1', requiresApproval: false, approved: false, imageVersion: 1 };
+  const capture = { ...draft, retake };
+  expect(await store.saveDraft(job.actorId, job.gameId, capture)).toBe(true);
+  const command = { ...job, path: '/receipts/' + retake.receiptId + '/retakes',
+    body: { qrToken: draft.scan.qrToken, imageBase64: draft.scan.imageBase64,
+      imageMediaType: draft.scan.imageMediaType, legibilityConfirmed: true, checkId: retake.checkId, retakeId: retake.id } };
+  await expect(store.create({ ...command, body: { ...command.body, retakeId: 'r2' } }, true))
+    .rejects.toMatchObject({ code: 'STALE_DRAFT' });
+  await expect(store.create(job, true)).rejects.toMatchObject({ code: 'STALE_DRAFT' });
+  expect(await store.loadDraft(job.actorId, job.gameId)).toEqual(capture);
+  expect(await store.create(command, true)).toEqual(command);
+  expect(await store.loadDraft(job.actorId, job.gameId)).toBeUndefined();
+});
+
+it('does not rewind, overwrite or resurrect an operation after another tab completes it', async () => {
+  const factory = new IDBFactory();
+  const first = new OutboxStore(factory), second = new OutboxStore(factory);
+  await first.saveDraft(job.actorId, job.gameId, draft);
+  await first.create(job, true);
+  const old = (await first.list(job.actorId))[0];
+  expect(await second.update(old, { ...old, operation: '/operations/one', state: 'accepted' })).toBe(true);
+  const accepted = (await second.list(job.actorId))[0];
+  expect(await first.create(job, true)).toEqual(accepted);
+  expect(await first.update(old, { ...old, state: 'conflict' })).toBe(false);
+  expect(await first.delete(old)).toBe(false);
+  expect(await second.update(accepted, { ...accepted, state: 'done', body: undefined, resultId: 'receipt' })).toBe(true);
+  const done = (await second.list(job.actorId))[0];
+  expect(await first.create(job, true)).toEqual(done);
+  expect(await first.update(accepted, { ...accepted, state: 'conflict' })).toBe(false);
+  expect(await first.update(done, { ...done, state: 'queued' })).toBe(false);
+  expect(await first.delete(accepted)).toBe(false);
+  expect(await second.delete(done)).toBe(true);
+  const newDraft = { ...draft, key: 'new-capture' };
+  expect(await second.saveDraft(job.actorId, job.gameId, newDraft)).toBe(true);
+  await expect(first.create(job, true)).rejects.toMatchObject({ code: 'STALE_DRAFT' });
+  expect(await first.update(accepted, { ...accepted, state: 'done' })).toBe(false);
+  expect(await first.list(job.actorId)).toEqual([]);
+  expect(await second.loadDraft(job.actorId, job.gameId)).toEqual(newDraft);
+});
+
+it('migrates an existing version-two database without changing unconfirmed photos or outgoing commands', async () => {
+  const factory = new IDBFactory();
+  const name = 'existing-cabinet';
+  const old = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = factory.open(name, 2);
+    request.onupgradeneeded = () => {
+      const operations = request.result.createObjectStore('operations', { keyPath: 'key' });
+      operations.createIndex('actor', 'actorId');
+      request.result.createObjectStore('drafts');
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const transaction = old.transaction(['operations', 'drafts'], 'readwrite');
+    transaction.objectStore('operations').put({ ...job, key: 'pending-command' });
+    transaction.objectStore('drafts').put(draft, JSON.stringify([job.actorId, job.gameId]));
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+  });
+  old.onversionchange = () => old.close();
+  const upgraded = new OutboxStore(factory, name);
+  expect(await upgraded.loadDraft(job.actorId, job.gameId)).toEqual(draft);
+  expect(await upgraded.list(job.actorId)).toEqual([{ ...job, key: 'pending-command' }]);
+  await expect(new Promise((resolve, reject) => {
+    const request = factory.open(name, 2);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  })).rejects.toMatchObject({ name: 'VersionError' });
+});
+
+it('does not erase a photo on an incomplete or malformed operation response', async () => {
+  const api = mock();
+  const pendingHeader = { 'Operation-Location': '/operations/pending', 'Operation-Status': 'Compensating' };
+  api.submit.mockResolvedValueOnce(response({ error: 'transient' }, { status: 409, headers: pendingHeader }));
+  const accepted = await advance(job, api);
+  expect(accepted).toMatchObject({ state: 'accepted', operation: '/operations/pending', body: job.body });
+  api.read.mockRejectedValueOnce(new ApiError(403, 'GAME_ACCESS_DENIED'));
+  expect(await advance(accepted, api)).toBe(accepted);
+  api.read.mockResolvedValueOnce({ status: 'Completed' });
+  expect(await advance(accepted, api)).toBe(accepted);
+  expect(await advance(accepted, api)).toMatchObject({ state: 'done', resultId: 'receipt-1', body: undefined });
+
+  api.submit.mockResolvedValueOnce(response({}, { status: 202 }));
+  expect(await advance(job, api)).toBe(job);
+  api.submit.mockResolvedValueOnce(response({}, { status: 202, headers: { 'Operation-Location': '/not-an-operation' } }));
+  expect(await advance(job, api)).toBe(job);
+  api.submit.mockResolvedValueOnce(response({ id: 'not-proof' }, { headers: { 'Operation-Status': 'Failed' } }));
+  expect(await advance(job, api)).toBe(job);
+  api.submit.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  expect(await advance(job, api)).toBe(job);
+  api.submit.mockResolvedValueOnce(response({ notId: 'malformed-success' }));
+  expect(await advance(job, api)).toBe(job);
+  expect(pendingOperation(response({}, { status: 200 }))).toBeNull();
+});
+
+it('replays a missing operation with the identical original key and photo even when the response is empty', async () => {
+  const server = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(response({ id: 'receipt' }));
+  const api = new StaffApi(job.actorId, server);
+  const accepted = { ...job, state: 'accepted' as const, operation: '/operations/lost-id' };
+  const replay = await advance(accepted, api);
+  expect(replay).toMatchObject({ state: 'queued', key: job.key, body: job.body, operation: undefined });
+  expect((await advance(replay, api)).state).toBe('done');
+  expect(server.mock.calls[1][1]?.body).toBe(JSON.stringify(job.body));
+  expect(new Headers(server.mock.calls[1][1]?.headers).get('Idempotency-Key')).toBe(job.key);
+  await expect(json(new Response('offline-proxy', { status: 502 }))).rejects.toMatchObject({ status: 502, code: 'REQUEST_FAILED' });
 });

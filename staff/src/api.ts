@@ -19,17 +19,25 @@ export class ApiError extends Error {
 
 export async function json<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;
-  const value = await response.json();
-  if (!response.ok) throw new ApiError(response.status, value.code ?? 'REQUEST_FAILED');
-  return value as T;
+  if (!response.ok) {
+    const value = await response.json().catch(() => undefined);
+    throw new ApiError(response.status, typeof value?.code === 'string' ? value.code :
+      (response.status === 404 ? 'NOT_FOUND' : 'REQUEST_FAILED'));
+  }
+  return await response.json() as T;
 }
 
 export function pendingOperation(response: Response) {
   const location = response.headers.get('Operation-Location');
   const status = response.headers.get('Operation-Status');
-  if (!response.ok || !location || status === 'Completed' || status === 'Failed') return null;
-  return response.status === 202 || ['Accepted', 'Running', 'AwaitingCheckpoint', 'Compensating'].includes(status ?? '')
-    ? location : null;
+  const pending = response.status === 202 || ['Accepted', 'Running', 'AwaitingCheckpoint', 'Compensating'].includes(status ?? '');
+  if (!pending) {
+    // Never mistake a successful-looking HTTP response for completion of a failed operation.
+    if (response.ok && status === 'Failed') throw new ApiError(503, 'INVALID_OPERATION');
+    return null;
+  }
+  if (!location || !/^\/operations\/[a-zA-Z0-9_-]+$/.test(location)) throw new ApiError(503, 'INVALID_OPERATION');
+  return location;
 }
 
 export type Requester = typeof fetch;
@@ -39,8 +47,8 @@ export class StaffApi {
 
   forGame(gameId: string) { return new StaffApi(this.actorId, this.send, gameId); }
 
-  read<T>(service: Service, path: string, signal?: AbortSignal) {
-    return this.request(service, path, { signal }).then(json<T>);
+  read<T>(service: Service, path: string, signal?: AbortSignal, gameId?: string) {
+    return this.request(service, path, { signal }, gameId).then(json<T>);
   }
 
   async command<T>(spec: Command): Promise<T> {

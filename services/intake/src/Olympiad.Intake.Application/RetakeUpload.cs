@@ -20,8 +20,8 @@ public interface IReceiptImageVersions
         string mediaType, CancellationToken ct);
 }
 
-public sealed class RetakeUpload(IIntakeUnitOfWork store, IRetakeAuthorization authorization, IAdmissionGateway games,
-    IBlankRegistry registry, IImageQrDecoder decoder, IImageStorage images, IClock clock, ImageLimits limits)
+public sealed class RetakeUpload(IIntakeUnitOfWork store, RetakeAdmission admission,
+    IImageQrDecoder decoder, IImageStorage images, ImageLimits limits)
 {
     public async Task<StoredRetake> ExecuteAsync(string receiptId, UploadRetake command, string actorId,
         OperationIdentity operation, CancellationToken ct)
@@ -34,31 +34,50 @@ public sealed class RetakeUpload(IIntakeUnitOfWork store, IRetakeAuthorization a
         if (receipt is null) throw new IntakeException(IntakeError.NotFound, "Accepted answer not found.");
         if (prior?.ImageVersion is { } previous) return Reply(receipt, command.RetakeId, previous);
 
+        try
+        {
+            return await ApplyAsync(receipt, command, actorId, operation, ct);
+        }
+        catch (IntakeException failure) when (failure.Error is IntakeError.RetakeConflict or IntakeError.NotFound or
+            IntakeError.RetakeApprovalRequired or IntakeError.DependencyUnavailable or IntakeError.StorageUnavailable)
+        {
+            // A matching command may have been committed by another worker since our initial
+            // lookup, closing its ticket before either authorization. Only the same fingerprint
+            // can replay that accepted result; competitors still receive the stale-ticket error.
+            var replay = await store.ExecuteAsync(async (s, token) =>
+                (await s.Operations.FindAsync(operation, token))?.Match(operation), ct);
+            if (replay?.ImageVersion is { } completed) return Reply(receipt, command.RetakeId, completed);
+            throw;
+        }
+    }
+
+    private async Task<StoredRetake> ApplyAsync(Receipt receipt, UploadRetake command, string actorId,
+        OperationIdentity operation, CancellationToken ct)
+    {
         if (!command.Confirmed) throw new IntakeException(IntakeError.LegibilityNotConfirmed, "Confirm the new image.");
         if (command.MediaType is not ("image/png" or "image/jpeg") || command.Image.Length == 0 ||
             command.Image.Length > limits.MaximumBytes)
             throw new IntakeException(IntakeError.InvalidImage, "Invalid image type or size.");
         var tokenFromImage = decoder.Decode(command.Image, command.MediaType);
         if (tokenFromImage != command.QrToken) throw new IntakeException(IntakeError.QrMismatch, "QR differs from the image.");
-        var actual = await registry.VerifyAsync(tokenFromImage, ct);
-        if (actual.BlankId != receipt.Blank.BlankId || actual.TeamId != receipt.Blank.TeamId ||
-            actual.GameId != receipt.Blank.GameId || actual.TaskId != receipt.Blank.TaskId)
-            throw new IntakeException(IntakeError.QrMismatch, "Retake must show the accepted blank.");
-
-        var ticket = await authorization.GetAsync(command.CheckId, command.RetakeId, ct);
-        if (ticket.Id != command.RetakeId || ticket.CheckId != command.CheckId || ticket.ReceiptId != receipt.Id ||
-            ticket.GameId != receipt.Blank.GameId || ticket.BlankId != receipt.Blank.BlankId || ticket.ImageVersion < 1)
-            throw new IntakeException(IntakeError.RetakeConflict, "Retake is not valid for this receipt.");
-        await CheckWindow(ticket, ct);
+        await admission.VerifyBlankAsync(receipt, tokenFromImage, ct);
+        var selection = new RetakeSelection(receipt.Id, command.CheckId, command.RetakeId);
+        var original = await admission.AuthorizeAsync(receipt, selection, ct);
+        await admission.RequireCurrentVersionAsync(receipt.Id, original.Ticket.ImageVersion, ct);
         await images.SaveAsync(receipt.Id, receipt.Blank.BlankId, command.Image, command.MediaType, ct);
-        var now = await CheckWindow(ticket, ct);
+
+        // The request can change while the image is being persisted. Never commit a replacement
+        // based on an earlier authorization or on a newer version of the same request.
+        var current = await admission.AuthorizeAsync(receipt, selection, ct);
+        RetakeAdmission.RequireVersion(original.Ticket.ImageVersion, current.Ticket.ImageVersion);
+        var ticket = current.Ticket;
+        var now = current.CheckedAt;
 
         return await store.ExecuteAsync(async (s, token) =>
         {
             var saved = (await s.Operations.FindAsync(operation, token))?.Match(operation);
             if (saved?.ImageVersion is { } replay) return Reply(receipt, command.RetakeId, replay);
-            if (await s.Images.LatestAsync(receiptId, token) != ticket.ImageVersion)
-                throw new IntakeException(IntakeError.RetakeConflict, "This retake has already received a replacement.");
+            RetakeAdmission.RequireVersion(ticket.ImageVersion, await s.Images.LatestAsync(receipt.Id, token));
             var result = Reply(receipt, command.RetakeId, ticket.ImageVersion + 1);
             await s.Images.AddAsync(result, actorId, now, command.Image, command.MediaType, token);
             await s.Operations.SaveAsync(operation, new(receipt.Id, ImageVersion: result.ImageVersion), token);
@@ -70,17 +89,6 @@ public sealed class RetakeUpload(IIntakeUnitOfWork store, IRetakeAuthorization a
             }, token);
             return result;
         }, ct);
-    }
-
-    private async Task<DateTimeOffset> CheckWindow(RetakeAuthorization ticket, CancellationToken ct)
-    {
-        var game = await games.GetAsync(ticket.GameId, ct);
-        var now = await clock.NowAsync(ct);
-        if (game.Status is "completed" or "published" or "finished")
-            throw new IntakeException(IntakeError.RetakeConflict, "Review is finalized.");
-        if (!ticket.Approved && (ticket.RequiresApproval || now >= game.SubmissionDeadline))
-            throw new IntakeException(IntakeError.RetakeApprovalRequired, "An administrator must approve this retake.");
-        return now;
     }
 
     private static StoredRetake Reply(Receipt receipt, string id, int version) =>

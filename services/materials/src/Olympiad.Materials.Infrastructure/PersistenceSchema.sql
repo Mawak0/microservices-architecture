@@ -28,6 +28,17 @@ PRIMARY KEY(scope,key));
 CREATE TABLE IF NOT EXISTS outbox (
 event_id TEXT PRIMARY KEY, message_json TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY);
 CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(delivered);
+-- Upgrade existing event rows in place. Scope is derived from their original
+-- immutable payload, so both legacy and newly inserted events keep their order.
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS game_id TEXT GENERATED ALWAYS AS (message_json::jsonb->>'GameId') STORED NOT NULL;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS aggregate_id TEXT GENERATED ALWAYS AS (message_json::jsonb->>'AggregateId') STORED NOT NULL;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ NOT NULL DEFAULT '-infinity';
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS worker_token TEXT;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS outbox_due ON outbox(available_at,arrival_order) WHERE delivered=0;
+CREATE INDEX IF NOT EXISTS outbox_aggregate_pending ON outbox(game_id,aggregate_id,arrival_order) WHERE delivered=0;
+INSERT INTO schema_version VALUES (2) ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS kits_game_search ON kits(game_id,id);
 CREATE INDEX IF NOT EXISTS blanks_game_search ON blanks(game_id,number);
 CREATE INDEX IF NOT EXISTS blanks_team_task_search ON blanks(game_id,team_id,task_id);

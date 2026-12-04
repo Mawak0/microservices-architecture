@@ -33,26 +33,37 @@ internal sealed class StubDependencies : IGameMaterialsGateway, ITeamAdmissionGa
 internal sealed class RecordingPublisher : IEventPublisher
 {
     public bool Unavailable { get; set; }
+    public HashSet<string> FailedEvents { get; } = [];
     public List<MaterialEvent> Attempts { get; } = [];
     public Task PublishAsync(MaterialEvent message, CancellationToken cancellationToken)
     {
         Attempts.Add(message);
-        if (Unavailable) throw new DependencyUnavailableException("offline");
+        if (Unavailable || FailedEvents.Contains(message.EventId)) throw new DependencyUnavailableException("offline");
         return Task.CompletedTask;
     }
 }
 
-/// <summary>Substitutable test adapter for exactly the same repository ports as SQLite.</summary>
+internal sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
+{
+    private DateTimeOffset current = now;
+    public override DateTimeOffset GetUtcNow() => current;
+    public void Advance(TimeSpan duration) => current = current.Add(duration);
+}
+
+/// <summary>Substitutable test adapter for exactly the same repository ports as PostgreSQL.</summary>
 internal sealed class MemoryTransactions : IMaterialsTransactions, IMaterialsSession, IBlankRepository, IKitRepository,
     IPrintJobRepository, IIdempotencyRepository, IOutboxRepository
 {
     private long sequence;
+    private long eventSequence;
     private Dictionary<string, AnswerBlank> blanks = [];
     private Dictionary<string, TeamKit> kits = [];
     private Dictionary<string, PrintJob> jobs = [];
     private Dictionary<string, PrintArtifact> artifacts = [];
     private Dictionary<(string Scope, string Key), IdempotencyRecord> replays = [];
-    private Dictionary<string, MaterialEvent> pending = [];
+    private sealed record OutboxEntry(MaterialEvent Message, long Order, bool Delivered = false,
+        DateTimeOffset AvailableAt = default, string? WorkerToken = null, DateTimeOffset? LeaseUntil = null, int Attempt = 0);
+    private Dictionary<string, OutboxEntry> pending = [];
     public IBlankRepository Blanks => this;
     public IKitRepository Kits => this;
     public IPrintJobRepository PrintJobs => this;
@@ -60,11 +71,11 @@ internal sealed class MemoryTransactions : IMaterialsTransactions, IMaterialsSes
     public IOutboxRepository Outbox => this;
     public async Task<T> ExecuteAsync<T>(Func<IMaterialsSession, CancellationToken, Task<T>> action, CancellationToken cancellationToken)
     {
-        var saved = (sequence, blanks: new Dictionary<string, AnswerBlank>(blanks), kits: new Dictionary<string, TeamKit>(kits),
+        var saved = (sequence, eventSequence, blanks: new Dictionary<string, AnswerBlank>(blanks), kits: new Dictionary<string, TeamKit>(kits),
             jobs: jobs.ToDictionary(p => p.Key, p => Clone(p.Value)), artifacts: new Dictionary<string, PrintArtifact>(artifacts),
-            replays: new Dictionary<(string, string), IdempotencyRecord>(replays), pending: new Dictionary<string, MaterialEvent>(pending));
+            replays: new Dictionary<(string, string), IdempotencyRecord>(replays), pending: new Dictionary<string, OutboxEntry>(pending));
         try { return await action(this, cancellationToken); }
-        catch { (sequence, blanks, kits, jobs, artifacts, replays, pending) = saved; throw; }
+        catch { (sequence, eventSequence, blanks, kits, jobs, artifacts, replays, pending) = saved; throw; }
     }
     private static PrintJob Clone(PrintJob job) => new(job.Id, job.GameId, job.TeamId, job.Snapshot, job.Status, job.ArtifactUrl, job.Error, job.ProcessingToken, job.ProcessingExpiresAt);
     public Task<long> ReserveNumbersAsync(int count, CancellationToken cancellationToken) { var first = sequence + 1; sequence += count; return Task.FromResult(first); }
@@ -90,9 +101,38 @@ internal sealed class MemoryTransactions : IMaterialsTransactions, IMaterialsSes
     public Task<PrintArtifact?> FindArtifactAsync(string jobId, CancellationToken cancellationToken) => Task.FromResult(artifacts.GetValueOrDefault(jobId));
     public Task<IdempotencyRecord?> FindAsync(string scope, string key, CancellationToken cancellationToken) => Task.FromResult(replays.GetValueOrDefault((scope, key)));
     public Task AddAsync(IdempotencyRecord record, CancellationToken cancellationToken) { replays.Add((record.Scope, record.Key), record); return Task.CompletedTask; }
-    public Task AddAsync(MaterialEvent message, CancellationToken cancellationToken) { pending.Add(message.EventId, message); return Task.CompletedTask; }
-    public Task<IReadOnlyList<MaterialEvent>> GetPendingAsync(int limit, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<MaterialEvent>>(pending.Values.Take(limit).ToArray());
-    public Task MarkDeliveredAsync(string eventId, CancellationToken cancellationToken) { pending.Remove(eventId); return Task.CompletedTask; }
+    public Task AddAsync(MaterialEvent message, CancellationToken cancellationToken)
+    { pending.Add(message.EventId, new(message, ++eventSequence)); return Task.CompletedTask; }
+    public Task<IReadOnlyList<MaterialEvent>> GetPendingAsync(int limit, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<MaterialEvent>>(pending.Values.Where(e => !e.Delivered).OrderBy(e => e.Order).Take(limit).Select(e => e.Message).ToArray());
+    public Task<OutboxDelivery?> ClaimNextAsync(string workerToken, DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken cancellationToken)
+    {
+        var candidate = pending.Values.Where(e => !e.Delivered && e.AvailableAt <= now &&
+            (e.LeaseUntil is null || e.LeaseUntil <= now)).OrderBy(e => e.Order).FirstOrDefault(e => !pending.Values.Any(prior =>
+                !prior.Delivered && prior.Order < e.Order && prior.Message.GameId == e.Message.GameId &&
+                prior.Message.AggregateId == e.Message.AggregateId));
+        if (candidate is null) return Task.FromResult<OutboxDelivery?>(null);
+        var claimed = candidate with { WorkerToken = workerToken, LeaseUntil = leaseUntil, Attempt = candidate.Attempt + 1 };
+        pending[candidate.Message.EventId] = claimed;
+        return Task.FromResult<OutboxDelivery?>(new(claimed.Message, workerToken, claimed.Attempt));
+    }
+    private OutboxEntry? Owned(string eventId, string workerToken, DateTimeOffset now) =>
+        pending.TryGetValue(eventId, out var entry) && !entry.Delivered && entry.WorkerToken == workerToken && entry.LeaseUntil > now
+            ? entry : null;
+    public Task<bool> CompleteAsync(string eventId, string workerToken, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var entry = Owned(eventId, workerToken, now);
+        if (entry is null) return Task.FromResult(false);
+        pending[eventId] = entry with { Delivered = true, WorkerToken = null, LeaseUntil = null };
+        return Task.FromResult(true);
+    }
+    public Task<bool> RetryAsync(string eventId, string workerToken, DateTimeOffset now, DateTimeOffset retryAt, CancellationToken cancellationToken)
+    {
+        var entry = Owned(eventId, workerToken, now);
+        if (entry is null) return Task.FromResult(false);
+        pending[eventId] = entry with { AvailableAt = retryAt, WorkerToken = null, LeaseUntil = null };
+        return Task.FromResult(true);
+    }
 }
 
 internal sealed class MemoryArtifacts : IPrintArtifactStorage

@@ -78,7 +78,9 @@ public sealed class DeliverPendingEvent(IIntakeUnitOfWork store, IEventPublisher
         }
         catch when (!ct.IsCancellationRequested)
         {
-            await store.ExecuteAsync(async (tx, token) => { await tx.Outbox.RetryAsync(delivery.Event.EventId, delivery.WorkerToken, now.AddMilliseconds(250), token); return true; }, ct);
+            var failedAt = await clock.NowAsync(ct);
+            var delay = TimeSpan.FromMilliseconds(Math.Min(30_000, 250 * (1 << Math.Clamp(delivery.Attempt - 1, 0, 7))));
+            await store.ExecuteAsync(async (tx, token) => { await tx.Outbox.RetryAsync(delivery.Event.EventId, delivery.WorkerToken, failedAt.Add(delay), token); return true; }, ct);
             throw;
         }
         return true;

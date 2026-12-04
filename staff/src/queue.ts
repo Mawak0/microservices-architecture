@@ -11,11 +11,14 @@ export interface Job extends Command {
   operation?: string;
   resultId?: string;
   error?: string;
+  /** Local fencing version for concurrent tabs. Older stored entries start at zero. */
+  localVersion?: number;
 }
 export interface JobStore {
   list(actorId: string): Promise<Job[]>;
-  put(job: Job): Promise<unknown>;
-  delete(key: string): Promise<unknown>;
+  create(job: Job, consumeDraft?: boolean): Promise<Job>;
+  update(previous: Job, job: Job): Promise<boolean>;
+  delete(job: Job): Promise<boolean>;
 }
 interface RemoteStatus { status: string; resourceId?: string; code?: string; lastError?: string }
 const pending = (state: JobState) => state === 'queued' || state === 'accepted';
@@ -31,22 +34,21 @@ export class OperationQueue {
   constructor(private readonly api: Pick<StaffApi, 'actorId' | 'read' | 'submit'>, private readonly store: JobStore,
     private readonly lock: Lock = lockTab) {}
 
-  async enqueue(gameId: string, label: string, command: Command): Promise<Job> {
+  async enqueue(gameId: string, label: string, command: Command, consumeDraft = false): Promise<Job> {
     const job: Job = {
       ...command, key: command.key ?? crypto.randomUUID(), createdAt: Date.now(),
       gameId, label, actorId: this.api.actorId, state: 'queued',
     };
-    await this.store.put(job);
+    const stored = await this.store.create(job, consumeDraft);
     this.notify();
-    return job;
+    return stored;
   }
 
   list() { return this.store.list(this.api.actorId); }
 
   async remove(job: Job) {
     if (job.actorId !== this.api.actorId || pending(job.state)) return;
-    await this.store.delete(job.key);
-    this.notify();
+    if (await this.store.delete(job)) this.notify();
   }
 
   flush(): Promise<unknown> {
@@ -55,10 +57,7 @@ export class OperationQueue {
         const jobs = (await this.list()).filter(job => pending(job.state)).sort((a, b) => a.createdAt - b.createdAt);
         for (const job of jobs) {
           const updated = await advance(job, this.api);
-          if (updated !== job) {
-            await this.store.put(updated);
-            this.notify();
-          }
+          if (updated !== job && await this.store.update(job, updated)) this.notify();
         }
       }).finally(() => { this.running = undefined; });
     }
@@ -71,28 +70,30 @@ export class OperationQueue {
 export async function advance(job: Job, api: Pick<StaffApi, 'read' | 'submit'>): Promise<Job> {
   try {
     if (job.operation) {
-      const status = await api.read<RemoteStatus>(job.service, job.operation, AbortSignal.timeout(8_000));
-      if (status.status === 'Completed') return complete(job, status.resourceId);
+      const status = await api.read<RemoteStatus>(job.service, job.operation, AbortSignal.timeout(8_000), job.gameId);
+      if (status.status === 'Completed') return confirmed(job, status.resourceId);
       if (status.status === 'Failed') return { ...job, state: 'conflict', error: status.lastError ?? status.code ?? 'REQUEST_FAILED' };
       return job;
     }
     const response = await api.submit(job, AbortSignal.timeout(12_000));
     const location = pendingOperation(response);
-    if (location) {
-      if (!/^\/operations\/[a-zA-Z0-9_-]+$/.test(location)) throw new ApiError(422, 'INVALID_OPERATION');
-      return { ...job, operation: location, state: 'accepted' };
-    }
+    if (location) return { ...job, operation: location, state: 'accepted' };
     const data = await json<{ id?: string } | undefined>(response);
-    return complete(job, data?.id);
+    return confirmed(job, data?.id);
   } catch (error) {
     if (!(error instanceof ApiError)) return job;
-    if ([401, 408, 429].includes(error.status) || error.status >= 500) return job;
-    if (job.operation && error.status === 404) return { ...job, operation: undefined, state: 'queued' };
-    if (error.code === 'SESSION_CHANGED') return job;
+    // A failed status read does not establish that the already accepted operation failed.
+    // If its identifier is unavailable, replay the original request with the exact same key and bytes.
+    if (job.operation) return error.status === 404 ? { ...job, operation: undefined, state: 'queued' } : job;
+    if ([401, 408, 429].includes(error.status) || error.status >= 500 || error.code === 'SESSION_CHANGED') return job;
     return { ...job, state: 'conflict', error: error.code };
   }
 }
 
-function complete(job: Job, resultId?: string): Job {
+function confirmed(job: Job, resultId?: string): Job {
+  // An intake receipt or retake always returns an identifier after durable delivery. An empty
+  // successful response (for example a proxy error) isn't proof that we can delete the photo.
+  const photo = job.service === 'intake' && (job.path === '/receipts' || /^\/receipts\/[^/]+\/retakes$/.test(job.path));
+  if (photo && (typeof resultId !== 'string' || !resultId.trim())) return job;
   return { ...job, body: undefined, token: undefined, state: 'done', resultId };
 }

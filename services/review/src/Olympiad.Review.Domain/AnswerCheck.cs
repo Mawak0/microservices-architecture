@@ -7,13 +7,16 @@ public sealed record ExpiredAssignment(string Token, bool Expired);
 public sealed record VerdictRecord(Verdict Verdict, string ActorId, DateTimeOffset RecordedAt, string? Reason, int ImageVersion = 1);
 public sealed record CheckSnapshot(string Id, Receipt Receipt, string ReferenceAnswer, CheckStage Stage, Assignment? Assignment,
     IReadOnlyList<ExpiredAssignment> PreviousAssignments, Verdict? OriginalVerdict,
-    Verdict? Verdict, IReadOnlyList<VerdictRecord> History, PhotoRetake? Retake = null);
+    Verdict? Verdict, IReadOnlyList<VerdictRecord> History, PhotoRetake? Retake = null,
+    IReadOnlyList<AppliedPhotoRetake>? AppliedRetakes = null, Receipt? AcceptedReceipt = null);
 
 /// <summary>One received answer and its fenced ownership; owns every verdict revision.</summary>
 public sealed partial class AnswerCheck
 {
     private readonly List<ExpiredAssignment> previous;
     private readonly List<VerdictRecord> history;
+    private readonly List<AppliedPhotoRetake> appliedRetakes;
+    public Receipt? AcceptedReceipt { get; }
     public string Id { get; }
     public Receipt Receipt { get; private set; }
     public string ReferenceAnswer { get; }
@@ -30,18 +33,24 @@ public sealed partial class AnswerCheck
         Retake = snapshot.Retake;
         Assignment = snapshot.Assignment; OriginalVerdict = snapshot.OriginalVerdict; Verdict = snapshot.Verdict;
         previous = [.. snapshot.PreviousAssignments]; history = [.. snapshot.History];
+        appliedRetakes = [.. snapshot.AppliedRetakes ?? []];
+        // Snapshots from earlier versions only have the original receipt if no retake occurred yet.
+        AcceptedReceipt = snapshot.AcceptedReceipt ?? (Receipt.ImageVersion == 1 ? Receipt : null);
     }
     public static AnswerCheck Create(string id, Receipt receipt, string referenceAnswer)
     {
         Required.Text(id); Required.Text(receipt.Id); Required.Text(receipt.BlankId);
         Required.Text(receipt.GameId); Required.Text(receipt.TeamId); Required.Text(receipt.TaskId);
         Required.Text(receipt.TaskNumber); Required.Text(receipt.ImageRef);
-        if (receipt.AdmissionVersion < 1) throw new DomainFailure("VALIDATION_ERROR", FailureKind.Validation);
+        if (receipt.AdmissionVersion < 1 || receipt.ImageVersion != 1) throw new DomainFailure("VALIDATION_ERROR", FailureKind.Validation);
         return new(new(id, receipt, referenceAnswer, CheckStage.Pending, null, [], null, null, []));
     }
     public static AnswerCheck Restore(CheckSnapshot snapshot) => new(snapshot);
     public CheckSnapshot Snapshot() => new(Id, Receipt, ReferenceAnswer, Stage, Assignment, previous.ToArray(),
-        OriginalVerdict, Verdict, history.ToArray(), Retake);
+        OriginalVerdict, Verdict, history.ToArray(), Retake, appliedRetakes.ToArray(), AcceptedReceipt);
+    public bool MatchesAcceptedReceipt(Receipt receipt) => AcceptedReceipt is { } accepted
+        ? accepted == receipt
+        : Receipt with { ImageVersion = 1, ImageRef = receipt.ImageRef } == receipt;
     public bool Expire(DateTimeOffset now)
     {
         if (Assignment is null || now < Assignment.ExpiresAt) return false;

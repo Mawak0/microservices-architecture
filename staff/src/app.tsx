@@ -4,15 +4,18 @@ import { message } from './messages';
 import { OutboxStore } from './outbox-store';
 import { OperationQueue, type Job } from './queue';
 import { can, type Actor, type Directory, type Game } from './types';
+import type { CaptureDrafts, PendingActions, StaffClient } from './ports';
 
 export interface Workstation {
   actor: Actor;
   game: Game;
-  api: StaffApi;
-  queue: OperationQueue;
+  api: StaffClient;
+  queue: PendingActions;
+  drafts: CaptureDrafts;
   jobs: Job[];
   online: boolean;
   setDirty(value: boolean): void;
+  setCaptureUnsafe?(value: boolean): void;
 }
 
 export interface Area {
@@ -62,11 +65,14 @@ const labels: Record<Job['state'], string> = {
 function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const { actor, directory } = session;
   const api = useMemo(() => new StaffApi(actor.id), [actor.id]);
-  const queue = useMemo(() => new OperationQueue(api, new OutboxStore()), [api]);
-  const [gameId, choose] = useState(() => sessionStorage.getItem('staff-game:' + actor.id) ?? '');
+  const store = useMemo(() => new OutboxStore(), [actor.id]);
+  const queue = useMemo(() => new OperationQueue(api, store), [api, store]);
+  const gamePreference = 'staff-game:' + actor.id;
+  const [preferredGameId, choose] = useState(() => sessionStorage.getItem(gamePreference) ?? '');
   const [section, open] = useState('');
   const [jobs, setJobs] = useState<Job[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [captureUnsafe, setCaptureUnsafe] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [failure, setFailure] = useState<string>();
   const [sessionExpired, setSessionExpired] = useState(false);
@@ -74,15 +80,19 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const visible = areas.filter(area => can(actor, area.role));
   const active = visible.find(area => area.id === section) ?? visible[0];
   const games = directory.tournaments.flatMap(tournament => tournament.games);
-  const game = games.find(item => item.id === gameId);
+  const game = games.find(item => item.id === preferredGameId) ?? (games.length === 1 ? games[0] : undefined);
+  const gameId = game?.id ?? '';
   const gameApi = useMemo(() => api.forGame(gameId), [api, gameId]);
+  const gameJobs = useMemo(() => jobs.filter(job => job.gameId === gameId), [jobs, gameId]);
 
   useEffect(() => {
     let closed = false;
     async function update() {
       try {
         const latest = await queue.list();
-        if (!closed) setJobs(latest);
+        if (!closed) setJobs(previous => previous.length === latest.length && previous.every((job, i) =>
+          job.key === latest[i].key && job.state === latest[i].state && job.operation === latest[i].operation &&
+          job.error === latest[i].error && job.resultId === latest[i].resultId) ? previous : latest);
       } catch {
         if (!closed) setFailure('Хранилище браузера недоступно.');
       }
@@ -116,15 +126,27 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
     };
   }, [actor, queue]);
 
+  useEffect(() => {
+    if (!captureUnsafe) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [captureUnsafe]);
+
   function changeGame(id: string) {
+    if (captureUnsafe) return;
     const pending = jobs.some(job => job.gameId === gameId && ['queued', 'accepted'].includes(job.state));
     if ((dirty || pending) && !window.confirm('Есть незавершённая работа. Сменить игру?')) return;
     setDirty(false);
-    sessionStorage.setItem('staff-game:' + actor.id, id);
+    sessionStorage.setItem(gamePreference, id);
     choose(id);
   }
 
   async function logout() {
+    if (captureUnsafe) return;
     if (dirty && !window.confirm('У вас открыт несохранённый снимок. Выйти?')) return;
     try {
       const result = await fetch('/auth/logout', { method: 'POST' });
@@ -137,30 +159,34 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
 
   return <>
     <header className="topbar">
-      <a className="brand" href="/">Кабинет олимпиады</a>
+      <a className="brand" href="/" onClick={e => { if (captureUnsafe) e.preventDefault(); }}>Кабинет олимпиады</a>
       <label className="game-picker">Игра
-        <select value={game?.id ?? ''} onChange={e => changeGame(e.target.value)}>
-          <option value="">Выберите игру</option>
+        <select value={gameId} onChange={e => changeGame(e.target.value)} disabled={captureUnsafe || games.length === 0}>
+          <option value="" disabled>Выберите игру</option>
           {directory.tournaments.map(tournament => <optgroup key={tournament.id} label={tournament.name}>
             {tournament.games.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </optgroup>)}
         </select>
       </label>
-      <span className="status" role="status">{online ? 'На связи' : 'Нет связи'}</span>
-      <button className="quiet" onClick={() => void logout()}>Выйти</button>
+      <span className="status" role="status">{online ? 'Онлайн' : 'Нет связи'}</span>
+      <button className="quiet" disabled={captureUnsafe} onClick={() => void logout()}>Выйти</button>
     </header>
     <div className="layout">
       <nav aria-label="Рабочие места">
-        {visible.map(area => <button key={area.id} onClick={() => open(area.id)}
+        {visible.map(area => <button key={area.id} disabled={captureUnsafe} onClick={() => { if (!captureUnsafe) open(area.id); }}
           aria-current={active?.id === area.id ? 'page' : undefined}>{area.title}</button>)}
       </nav>
       <main className="content">
         {failure && <p role="alert">{failure}</p>}
         {sessionExpired ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
           : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
-              game={game} api={gameApi} queue={queue} jobs={jobs.filter(job => job.gameId === game.id)}
-              online={online} setDirty={setDirty}/>
-            : <h1>{game ? 'Рабочие места' : 'Выберите игру'}</h1>}
+              game={game} api={gameApi} queue={queue} drafts={store} jobs={gameJobs}
+              online={online} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe}/>
+            : active ? <section className="panel stack">
+                <h1>{active.title}</h1>
+                <p>{games.length > 0 ? 'Выберите игру в верхней панели.' : 'Нет доступных игр.'}</p>
+              </section>
+              : <h1>Нет доступных разделов</h1>}
         <details className="outbox">
           <summary>Отправка · {jobs.filter(job => job.state === 'queued' || job.state === 'accepted').length}</summary>
           {jobs.length === 0 ? <p>Очередь пуста.</p> : <ul>
