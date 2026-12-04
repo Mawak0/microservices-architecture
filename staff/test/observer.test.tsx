@@ -101,7 +101,9 @@ it('captures from a live camera and stops tracks when leaving', async () => {
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   const { unmount } = render(<ScanWorkplace {...props}/>);
   fireEvent.click(screen.getByText('Включить камеру'));
-  fireEvent.click(await screen.findByText('Снять бланк'));
+  const capture = await screen.findByRole<HTMLButtonElement>('button', { name: 'Снять бланк' });
+  await waitFor(() => expect(capture.disabled).toBe(false));
+  fireEvent.click(capture);
   const send = await screen.findByRole<HTMLButtonElement>('button', { name: 'Снимок чёткий — отправить' });
   await waitFor(() => expect(send.disabled).toBe(false));
   fireEvent.click(screen.getByText('Снять заново'));
