@@ -648,6 +648,17 @@
                   },
                   "qrToken": {
                     "type": "string"
+                  },
+                  "retake": {
+                    "type": "object",
+                    "description": "Проверка оригинального бланка и действующего запроса на пересъёмку",
+                    "required": ["receiptId", "checkId", "retakeId"],
+                    "properties": {
+                      "receiptId": { "type": "string" },
+                      "checkId": { "type": "string" },
+                      "retakeId": { "type": "string" }
+                    },
+                    "additionalProperties": false
                   }
                 }
               }
@@ -661,8 +672,11 @@
           "403": {
             "description": "Недостаточно прав"
           },
+          "404": {
+            "description": "Бланк или запрос пересъёмки отсутствует"
+          },
           "409": {
-            "description": "Приём закрыт или бланк уже принят"
+            "description": "Приём закрыт, бланк уже принят или запрос пересъёмки устарел"
           },
           "422": {
             "description": "Некорректный QR или игра"

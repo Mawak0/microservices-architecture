@@ -19,7 +19,7 @@ public sealed record RetakeAcknowledgment(string Id, string ReceiptId, int Image
 public sealed class RetakeActions(ITransactions transactions, IGameProfiles games, IClock clock)
 {
     public async Task<Outcome<RetakeTicket>> Request(CommandIdentity identity, string checkId, string? token,
-        bool admin, int expectedRevision, CancellationToken ct)
+        bool admin, int expectedRevision, int? expectedImageVersion, CancellationToken ct)
     {
         var replay = await transactions.Replay<RetakeTicket>(identity, ct);
         if (replay is not null) return replay;
@@ -29,36 +29,53 @@ public sealed class RetakeActions(ITransactions transactions, IGameProfiles game
         return await transactions.Run(identity, s =>
         {
             RequireMutable(s, gameId);
-            if (game.Status is "completed" or "published" or "finished") throw new DomainFailure("REVIEW_FINALIZED");
+            if (game.Finalized) throw new DomainFailure("REVIEW_FINALIZED");
             var check = s.Check(checkId);
-            check.RequireRevision(expectedRevision);
-            check.RequestRetake(Guid.NewGuid().ToString(), identity.ActorId, token, now, game, admin);
+            check.RequestRetake(Guid.NewGuid().ToString(), identity.ActorId, token, now, game,
+                admin, expectedRevision, expectedImageVersion);
             s.Checks.Save(check);
             return new Outcome<RetakeTicket>(RetakeTicket.From(check)!, true);
         }, ct);
     }
 
-    public Task<Outcome<RetakeTicket>> Approve(CommandIdentity identity, string checkId, string requestId,
-        string reason, CancellationToken ct) => transactions.Run(identity, s =>
+    public async Task<Outcome<RetakeTicket>> Approve(CommandIdentity identity, string checkId, string requestId,
+        string reason, CancellationToken ct)
     {
-        var check = s.Check(checkId);
-        RequireMutable(s, check.Receipt.GameId);
-        check.ApproveRetake(requestId, identity.ActorId, reason);
-        s.Checks.Save(check);
-        return new Outcome<RetakeTicket>(RetakeTicket.From(check)!);
-    }, ct);
-
-    public async Task<RetakeTicket> Get(string checkId, string requestId, CancellationToken ct) =>
-        (await transactions.Run<RetakeTicket>(null, s =>
+        var replay = await transactions.Replay<RetakeTicket>(identity, ct);
+        if (replay is not null) return replay;
+        var gameId = (await transactions.Run<string>(null, s => new(s.Check(checkId).Receipt.GameId), ct)).Value;
+        var game = await games.Get(gameId, ct);
+        return await transactions.Run(identity, s =>
         {
-            var ticket = RetakeTicket.From(s.Check(checkId));
+            var check = s.Check(checkId);
+            RequireMutable(s, check.Receipt.GameId);
+            if (game.Finalized) throw new DomainFailure("REVIEW_FINALIZED");
+            check.ApproveRetake(requestId, identity.ActorId, reason);
+            s.Checks.Save(check);
+            return new Outcome<RetakeTicket>(RetakeTicket.From(check)!);
+        }, ct);
+    }
+
+    public async Task<RetakeTicket> Get(string checkId, string requestId, CancellationToken ct)
+    {
+        var gameId = (await transactions.Run<string>(null, s => new(s.Check(checkId).Receipt.GameId), ct)).Value;
+        var game = await games.Get(gameId, ct);
+        return (await transactions.Run<RetakeTicket>(null, s =>
+        {
+            var check = s.Check(checkId);
+            RequireMutable(s, check.Receipt.GameId);
+            if (game.Finalized) throw new DomainFailure("REVIEW_FINALIZED");
+            var ticket = RetakeTicket.From(check);
             if (ticket is null || ticket.Id != requestId) throw new DomainFailure("RETAKE_NOT_AVAILABLE", FailureKind.Missing);
             return new(ticket);
         }, ct)).Value;
+    }
 
     public async Task<Outcome<RetakeAcknowledgment>> Apply(CommandIdentity identity, RetakeDelivery delivery,
         CancellationToken ct)
     {
+        var replay = await transactions.Replay<RetakeAcknowledgment>(identity, ct);
+        if (replay is not null) return replay;
         var now = await clock.Now(ct);
         return await transactions.Run(identity, s =>
         {

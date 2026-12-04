@@ -1792,6 +1792,7 @@
     "/checks/{id}/retakes": {
       "post": {
         "operationId": "requestRetake",
+        "description": "Версия вердикта и версия фотографии защищают от устаревшего запроса. Без imageVersion допустима только исходная фотография (версия 1).",
         "x-roles": [
           "checker",
           "admin"
@@ -1820,7 +1821,10 @@
             "description": "Объект недоступен"
           },
           "409": {
-            "description": "Конфликт состояния"
+            "description": "Конфликт состояния, REVISION_CONFLICT или IMAGE_VERSION_CONFLICT"
+          },
+          "503": {
+            "description": "Владелец игры или другая зависимость недоступны"
           },
           "422": {
             "description": "Неверные параметры"
@@ -1841,6 +1845,11 @@
                 "properties": {
                   "revision": {
                     "type": "integer"
+                  },
+                  "imageVersion": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Версия фотографии, показанной пользователю. Устаревшая версия возвращает 409 IMAGE_VERSION_CONFLICT."
                   }
                 }
               }
@@ -1888,6 +1897,9 @@
           },
           "409": {
             "description": "Конфликт состояния"
+          },
+          "503": {
+            "description": "Владелец игры или другая зависимость недоступны"
           },
           "422": {
             "description": "Неверные параметры"
@@ -1993,6 +2005,9 @@
           "409": {
             "description": "Конфликт состояния"
           },
+          "503": {
+            "description": "Владелец игры или другая зависимость недоступны"
+          },
           "422": {
             "description": "Неверные параметры"
           }
@@ -2002,6 +2017,7 @@
     "/integrations/retake-images": {
       "post": {
         "operationId": "registerRetakeImage",
+        "description": "Повтор подтверждается только для той же уже применённой пары retakeId/imageVersion. Неизвестный устаревший билет, неверная версия и отсутствие обязательного одобрения не изменяют дело.",
         "x-roles": [
           "integration",
           "admin"

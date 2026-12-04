@@ -377,6 +377,115 @@ public sealed class ApiTests
         await Error(await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image/versions/3", token: "checker"), 404, "NOT_FOUND");
     }
 
+    [Fact]
+    public async Task RetakePreviewVerifiesOriginalBlankApprovalAndCurrentImageVersion()
+    {
+        await using var app = new ApiFixture();
+        using var client = app.CreateClient();
+        using var opened = await app.Send(client, HttpMethod.Put, "/intake-sessions/game", new { admissionVersion = 1 });
+        Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+        using var accepted = await app.Send(client, HttpMethod.Post, "/receipts", app.Blank(), "observer");
+        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        app.Backend.RetakeReceipt = id;
+
+        object Preview(string qrToken = "registered", string gameId = "game", string retakeId = "request") =>
+            new { gameId, qrToken, retake = new { receiptId = id, checkId = "check", retakeId } };
+        Task<HttpResponseMessage> Call(object payload) =>
+            app.Send(client, HttpMethod.Post, "/receipts/preview", payload, "observer");
+
+        using var valid = await Call(Preview());
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+        Assert.Equal("blank", (await valid.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("blankId").GetString());
+        await Error(await Call(Preview(qrToken: "other-blank")), 422, "QR_MISMATCH");
+        await Error(await Call(Preview(gameId: "another-game")), 422, "INVALID_QR");
+        await Error(await Call(Preview(retakeId: "old-request")), 404, "NOT_FOUND");
+        app.Backend.Deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+        await Error(await Call(Preview()), 409, "RETAKE_APPROVAL_REQUIRED");
+        app.Backend.RetakeApproved = true;
+        using var approved = await Call(Preview());
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        app.Backend.RetakeVersion = 2; // The original local image is still version 1.
+        await Error(await Call(Preview()), 409, "RETAKE_CONFLICT");
+        app.Backend.RetakeVersion = 1;
+        app.Backend.GameStatus = "published";
+        await Error(await Call(Preview()), 409, "RETAKE_CONFLICT");
+    }
+
+    [Fact]
+    public async Task RetakeChecksLiveAuthorizationAgainAfterStoringTheImage()
+    {
+        await using var app = new ApiFixture(production: true);
+        using var client = app.CreateClient();
+        using var opened = await app.Send(client, HttpMethod.Put, "/intake-sessions/game", new { admissionVersion = 1 });
+        Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+        using var accepted = await app.Send(client, HttpMethod.Post, "/receipts", app.Blank(), "observer");
+        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        app.Backend.RetakeReceipt = id;
+        app.Backend.InvalidateRetakeAfterAuthorization = true;
+        var scanned = JsonSerializer.SerializeToElement(app.Blank(pixels: 310));
+        var upload = new { checkId = "check", retakeId = "request", qrToken = "registered",
+            imageBase64 = scanned.GetProperty("imageBase64").GetString(), imageMediaType = "image/png", legibilityConfirmed = true };
+        var path = $"/receipts/{id}/retakes";
+        await Error(await app.Send(client, HttpMethod.Post, path, upload, "observer"), 404, "NOT_FOUND");
+        using var original = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image/versions/1", token: "checker");
+        Assert.Equal(HttpStatusCode.OK, original.StatusCode);
+        await Error(await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image/versions/2", token: "checker"), 404, "NOT_FOUND");
+        Assert.False(app.Backend.FirstRetakeDelivery.Task.IsCompleted);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetakeConcurrentRequestCannotReplaceAnAlreadyCommittedImage(bool sameKey)
+    {
+        await using var app = new ApiFixture(production: true);
+        using var client = app.CreateClient();
+        using var opened = await app.Send(client, HttpMethod.Put, "/intake-sessions/game", new { admissionVersion = 1 });
+        Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+        using var accepted = await app.Send(client, HttpMethod.Post, "/receipts", app.Blank(), "observer");
+        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        app.Backend.RetakeReceipt = id;
+        app.Backend.PauseFirstRetakeAuthorization = true;
+        var photo = JsonSerializer.SerializeToElement(app.Blank(pixels: 310));
+        var upload = new { checkId = "check", retakeId = "request", qrToken = "registered",
+            imageBase64 = photo.GetProperty("imageBase64").GetString(), imageMediaType = "image/png", legibilityConfirmed = true };
+        var path = $"/receipts/{id}/retakes";
+        var delayed = app.Send(client, HttpMethod.Post, path, upload, "observer", "first");
+        try
+        {
+            await app.Backend.RetakeAuthorizationPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using var winner = await app.Send(client, HttpMethod.Post, path, upload, "observer", sameKey ? "first" : "second");
+            Assert.Equal(HttpStatusCode.OK, winner.StatusCode);
+            var result = await winner.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(2, result.GetProperty("imageVersion").GetInt32());
+
+            // Intake has committed while the other worker still waits for its first ticket read.
+            // Even if Review has not received the event yet, preview must reject the spent version.
+            await Error(await app.Send(client, HttpMethod.Post, "/receipts/preview",
+                new { gameId = "game", qrToken = "registered", retake = new { receiptId = id, checkId = "check", retakeId = "request" } },
+                "observer"), 409, "RETAKE_CONFLICT");
+            app.Backend.RetakeAvailable = false;
+            app.Backend.ReleaseRetakeAuthorization.TrySetResult();
+            using var other = await delayed.WaitAsync(TimeSpan.FromSeconds(10));
+            if (sameKey)
+            {
+                Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+                Assert.Equal(result.ToString(), (await other.Content.ReadFromJsonAsync<JsonElement>()).ToString());
+            }
+            else
+                await Error(other, 404, "NOT_FOUND");
+            await Error(await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image/versions/3", token: "checker"), 404, "NOT_FOUND");
+        }
+        finally
+        {
+            app.Backend.ReleaseRetakeAuthorization.TrySetResult();
+            using var completed = await delayed.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
     private static async Task Error(HttpResponseMessage response, int status, string code)
     {
         using (response) { Assert.Equal(status, (int)response.StatusCode); Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString()); }
@@ -452,12 +561,20 @@ public sealed class ApiTests
     {
         public Exception? Failure { get; set; }
         public DateTimeOffset Deadline { get; set; } = DateTimeOffset.UtcNow.AddHours(1);
+        public string GameStatus { get; set; } = "running";
         public int Version { get; set; } = 1;
         public bool Late { get; set; }
         public bool EventsAvailable { get; set; } = true;
         public bool BlockEvents { get; set; }
         public string? RetakeReceipt { get; set; }
         public bool RetakeApproved { get; set; }
+        public int RetakeVersion { get; set; } = 1;
+        public bool InvalidateRetakeAfterAuthorization { get; set; }
+        public bool RetakeAvailable { get; set; } = true;
+        public bool PauseFirstRetakeAuthorization { get; set; }
+        private int retakeAuthorizationCalls;
+        public TaskCompletionSource RetakeAuthorizationPaused { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseRetakeAuthorization { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool RetakeDeliveryAvailable { get; set; } = true;
         public TaskCompletionSource<string> FirstRetakeDelivery { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<string> ConfirmedRetakeDelivery { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -469,11 +586,19 @@ public sealed class ApiTests
             var path = request.RequestUri!.AbsolutePath;
             var body = request.Content is null ? default : await request.Content.ReadFromJsonAsync<JsonElement>(ct);
             if (path.StartsWith("/integrations/retakes/", StringComparison.Ordinal))
-                return path.EndsWith("/request", StringComparison.Ordinal)
-                    ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = "request", checkId = "check",
-                        receiptId = RetakeReceipt, blankId = "blank", gameId = "game", imageVersion = 1, requiresApproval = false,
-                        approved = RetakeApproved }) }
-                    : new(HttpStatusCode.NotFound);
+            {
+                if (PauseFirstRetakeAuthorization && Interlocked.Increment(ref retakeAuthorizationCalls) == 1)
+                {
+                    RetakeAuthorizationPaused.TrySetResult();
+                    await ReleaseRetakeAuthorization.Task.WaitAsync(ct);
+                }
+                if (!RetakeAvailable || !path.EndsWith("/request", StringComparison.Ordinal))
+                    return new(HttpStatusCode.NotFound);
+                if (InvalidateRetakeAfterAuthorization) RetakeAvailable = false;
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { id = "request", checkId = "check",
+                    receiptId = RetakeReceipt, blankId = "blank", gameId = "game", imageVersion = RetakeVersion,
+                    requiresApproval = false, approved = RetakeApproved }) };
+            }
             if (path == "/integrations/retake-images")
             {
                 var available = RetakeDeliveryAvailable;
@@ -505,13 +630,16 @@ public sealed class ApiTests
             object result = path switch
             {
                 "/auth/introspect" => Identity(body.GetProperty("token").GetString()!),
-                "/games/game" => new { id = "game", admissionVersion = Version, status = "running", submissionDeadline = Deadline, lateSubmissionAllowed = Late },
+                "/games/game" => new { id = "game", admissionVersion = Version, status = GameStatus, submissionDeadline = Deadline, lateSubmissionAllowed = Late },
                 "/teams/team" => new { id = "team", gameId = "game", admitted = true },
                 "/blank-verifications" => new { id = "blank", gameId = "game", teamId = "team", taskId = "task", taskNumber = "1" },
                 "/images" => new { imageRef = "protected://answer" },
                 "/events" => new { },
                 _ => throw new InvalidOperationException("Unexpected dependency request: " + path)
             };
+            if (path == "/blank-verifications" && body.GetProperty("qrToken").GetString() == "other-blank")
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                { id = "other-blank", gameId = "game", teamId = "team", taskId = "task", taskNumber = "1" }) };
             if (path == "/blank-verifications" && body.GetProperty("qrToken").GetString() == "unknown")
                 return new(HttpStatusCode.UnprocessableEntity) { Content = JsonContent.Create(new { code = "INVALID_QR" }) };
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(result) };
