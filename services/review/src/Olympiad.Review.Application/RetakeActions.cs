@@ -6,10 +6,10 @@ public sealed record RetakeTicket(string Id, string CheckId, string ReceiptId, s
     string TeamId, string TaskNumber, int ImageVersion, bool RequiresApproval, bool Approved,
     DateTimeOffset RequestedAt)
 {
-    public static RetakeTicket? From(AnswerCheck check) => check.Retake is { } request
+    public static RetakeTicket? From(AnswerCheck check, bool deadlinePassed = false) => check.Retake is { } request
         ? new(request.Id, check.Id, check.Receipt.Id, check.Receipt.BlankId, check.Receipt.GameId,
             check.Receipt.TeamId, check.Receipt.TaskNumber, check.Receipt.ImageVersion,
-            request.RequiresApproval, request.ApprovedBy is not null, request.RequestedAt)
+            request.RequiresApproval || deadlinePassed, request.ApprovedBy is not null, request.RequestedAt)
         : null;
 }
 public sealed record RetakeDelivery(string RetakeId, string CheckId, string ReceiptId, string BlankId,
@@ -19,7 +19,7 @@ public sealed record RetakeAcknowledgment(string Id, string ReceiptId, int Image
 public sealed class RetakeActions(ITransactions transactions, IGameProfiles games, IClock clock)
 {
     public async Task<Outcome<RetakeTicket>> Request(CommandIdentity identity, string checkId, string? token,
-        bool admin, int expectedRevision, CancellationToken ct)
+        bool admin, int expectedRevision, int? expectedImageVersion, CancellationToken ct)
     {
         var replay = await transactions.Replay<RetakeTicket>(identity, ct);
         if (replay is not null) return replay;
@@ -29,36 +29,55 @@ public sealed class RetakeActions(ITransactions transactions, IGameProfiles game
         return await transactions.Run(identity, s =>
         {
             RequireMutable(s, gameId);
-            if (game.Status is "completed" or "published" or "finished") throw new DomainFailure("REVIEW_FINALIZED");
+            if ((game.Status is "completed" or "published" or "finished")) throw new DomainFailure("REVIEW_FINALIZED");
             var check = s.Check(checkId);
-            check.RequireRevision(expectedRevision);
-            check.RequestRetake(Guid.NewGuid().ToString(), identity.ActorId, token, now, game, admin);
+            check.RequestRetake(Guid.NewGuid().ToString(), identity.ActorId, token, now, game,
+                admin, expectedRevision, expectedImageVersion);
             s.Checks.Save(check);
-            return new Outcome<RetakeTicket>(RetakeTicket.From(check)!, true);
+            return new Outcome<RetakeTicket>(RetakeTicket.From(check, now >= game.SubmissionDeadline)!, true);
         }, ct);
     }
 
-    public Task<Outcome<RetakeTicket>> Approve(CommandIdentity identity, string checkId, string requestId,
-        string reason, CancellationToken ct) => transactions.Run(identity, s =>
+    public async Task<Outcome<RetakeTicket>> Approve(CommandIdentity identity, string checkId, string requestId,
+        string reason, CancellationToken ct)
     {
-        var check = s.Check(checkId);
-        RequireMutable(s, check.Receipt.GameId);
-        check.ApproveRetake(requestId, identity.ActorId, reason);
-        s.Checks.Save(check);
-        return new Outcome<RetakeTicket>(RetakeTicket.From(check)!);
-    }, ct);
-
-    public async Task<RetakeTicket> Get(string checkId, string requestId, CancellationToken ct) =>
-        (await transactions.Run<RetakeTicket>(null, s =>
+        var replay = await transactions.Replay<RetakeTicket>(identity, ct);
+        if (replay is not null) return replay;
+        var gameId = (await transactions.Run<string>(null, s => new(s.Check(checkId).Receipt.GameId), ct)).Value;
+        var game = await games.Get(gameId, ct);
+        var now = await clock.Now(ct);
+        return await transactions.Run(identity, s =>
         {
-            var ticket = RetakeTicket.From(s.Check(checkId));
+            var check = s.Check(checkId);
+            RequireMutable(s, check.Receipt.GameId);
+            if ((game.Status is "completed" or "published" or "finished")) throw new DomainFailure("REVIEW_FINALIZED");
+            check.ApproveRetake(requestId, identity.ActorId, reason);
+            s.Checks.Save(check);
+            return new Outcome<RetakeTicket>(RetakeTicket.From(check, now >= game.SubmissionDeadline)!);
+        }, ct);
+    }
+
+    public async Task<RetakeTicket> Get(string checkId, string requestId, CancellationToken ct)
+    {
+        var gameId = (await transactions.Run<string>(null, s => new(s.Check(checkId).Receipt.GameId), ct)).Value;
+        var game = await games.Get(gameId, ct);
+        var now = await clock.Now(ct);
+        return (await transactions.Run<RetakeTicket>(null, s =>
+        {
+            var check = s.Check(checkId);
+            RequireMutable(s, check.Receipt.GameId);
+            if ((game.Status is "completed" or "published" or "finished")) throw new DomainFailure("REVIEW_FINALIZED");
+            var ticket = RetakeTicket.From(check, now >= game.SubmissionDeadline);
             if (ticket is null || ticket.Id != requestId) throw new DomainFailure("RETAKE_NOT_AVAILABLE", FailureKind.Missing);
             return new(ticket);
         }, ct)).Value;
+    }
 
     public async Task<Outcome<RetakeAcknowledgment>> Apply(CommandIdentity identity, RetakeDelivery delivery,
         CancellationToken ct)
     {
+        var replay = await transactions.Replay<RetakeAcknowledgment>(identity, ct);
+        if (replay is not null) return replay;
         var now = await clock.Now(ct);
         return await transactions.Run(identity, s =>
         {
@@ -114,4 +133,18 @@ public sealed class SelfCorrectVerdict(ITransactions transactions, IClock clock)
 public interface IRetakeWorklist
 {
     Task<IReadOnlyList<RetakeTicket>> List(string gameId, int offset, int limit, CancellationToken ct);
+}
+
+/// <summary>Evaluates current admission policy outside the persistence adapter.</summary>
+public sealed class RetakeList(IRetakeWorklist reader, IGameProfiles games, IClock clock)
+{
+    public async Task<IReadOnlyList<RetakeTicket>> List(string gameId, int offset, int limit, CancellationToken ct)
+    {
+        var tickets = await reader.List(gameId, offset, limit, ct);
+        if (tickets.Count == 0) return tickets;
+        var game = await games.Get(gameId, ct);
+        var now = await clock.Now(ct);
+        return now < game.SubmissionDeadline ? tickets :
+            tickets.Select(ticket => ticket with { RequiresApproval = true }).ToArray();
+    }
 }

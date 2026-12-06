@@ -18,6 +18,11 @@ public sealed class HttpAcceptedReceipts(DependencyHttp http) : IAcceptedReceipt
     public Task<Receipt> Get(string id, CancellationToken cancellationToken) =>
         http.Get<Receipt>("/receipts/" + Uri.EscapeDataString(id), cancellationToken);
 }
+public sealed class HttpRetakeCancellation(DependencyHttp http) : IRetakeCancellationGateway
+{
+    public Task<RetakeCancellationAck> Cancel(RetakeCancellationRequest request, CancellationToken ct) =>
+        http.Post<RetakeCancellationAck>("/integrations/retake-cancellations", request, ct);
+}
 public sealed class HttpTaskAnswers(DependencyHttp http) : ITaskAnswers
 {
     public async Task<string> Get(string taskId, CancellationToken cancellationToken)
