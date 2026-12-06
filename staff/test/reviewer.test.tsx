@@ -344,3 +344,65 @@ it('cancels only the selected current ticket with an explicit reason', async () 
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/checks/check-3/retakes/request-1/cancel',
     body: { reason: 'Исходное фото читается' } });
 });
+
+
+it('recovers when another tab removes the completed command before this tab sees Done', async () => {
+  const { props, api, queue } = context();
+  api.command.mockResolvedValueOnce(check(1)).mockResolvedValueOnce(undefined).mockResolvedValueOnce(check(2));
+  const { rerender } = render(<Checker {...props}/>);
+  fireEvent.click(await screen.findByText('Взять следующую карточку'));
+  await screen.findByAltText('Бланк задачи 1');
+  await waitFor(() => expect(api.command).toHaveBeenCalledTimes(2));
+  fireEvent.keyDown(window, { key: '1' });
+  await screen.findByText('Действие сохранено в очереди отправки.');
+  const queued = await queue.enqueue.mock.results[0].value;
+  rerender(<Checker {...props} jobs={[queued]}/>);
+  expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Взять следующую карточку' })).disabled).toBe(true);
+  rerender(<Checker {...props} jobs={[]}/>);
+  await screen.findByAltText('Бланк задачи 2');
+  expect(queue.enqueue).toHaveBeenCalledTimes(1);
+});
+
+it('checks durable storage when a job disappears between cabinet snapshots', async () => {
+  const { props, api, queue } = context();
+  api.command.mockResolvedValueOnce(check(1)).mockResolvedValueOnce(undefined).mockResolvedValueOnce(check(2));
+  let stored: Job[] = [];
+  props.queue.list = vi.fn(async () => stored);
+  queue.enqueue.mockImplementationOnce(async (gameId, label, command) => {
+    const job = { ...command, gameId, label, key: 'job', actorId: 'alice', state: 'queued', createdAt: 0 } as Job;
+    stored = [job]; return job;
+  });
+  render(<Checker {...props}/>);
+  fireEvent.click(await screen.findByText('Взять следующую карточку'));
+  await screen.findByAltText('Бланк задачи 1');
+  await waitFor(() => expect(api.command).toHaveBeenCalledTimes(2));
+  fireEvent.keyDown(window, { key: '1' });
+  await screen.findByText('Действие сохранено в очереди отправки.');
+  expect(api.command).toHaveBeenCalledTimes(2);
+  stored = [];
+  await screen.findByAltText('Бланк задачи 2', {}, { timeout: 3000 });
+  expect(queue.enqueue).toHaveBeenCalledTimes(1);
+});
+
+it('restores the still-live assignment when a rejected local command was removed', async () => {
+  const { props, api, queue } = context();
+  api.command.mockResolvedValueOnce(check(1)).mockResolvedValueOnce(undefined);
+  let stored: Job[] = [];
+  props.queue.list = vi.fn(async () => stored);
+  queue.enqueue.mockImplementationOnce(async (gameId, label, command) => {
+    const job = { ...command, gameId, label, key: 'job', actorId: 'alice', state: 'queued', createdAt: 0 } as Job;
+    stored = [job]; return job;
+  });
+  render(<Checker {...props}/>);
+  fireEvent.click(await screen.findByText('Взять следующую карточку'));
+  await screen.findByAltText('Бланк задачи 1');
+  await waitFor(() => expect(api.command).toHaveBeenCalledTimes(2));
+  fireEvent.keyDown(window, { key: '1' });
+  await screen.findByText('Действие сохранено в очереди отправки.');
+  const original = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path.startsWith('/checks/activity')
+    ? Promise.resolve({ assignments: [check(1)], decisions: [], nextOffset: null }) : original(service, path));
+  stored = [];
+  await screen.findByAltText('Бланк задачи 1', {}, { timeout: 3000 });
+  expect(queue.enqueue).toHaveBeenCalledTimes(1);
+});

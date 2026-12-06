@@ -1,8 +1,8 @@
-import { type ComponentType, useEffect, useMemo, useState } from 'react';
+import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, getDirectory, getSession, StaffApi } from './api';
 import { message } from './messages';
 import { OutboxStore } from './outbox-store';
-import { OperationQueue, type Job } from './queue';
+import { OperationQueue, canRetryPhoto, type Job } from './queue';
 import { can, type Actor, type Directory, type Game } from './types';
 import type { CaptureDrafts, PendingActions, StaffClient } from './ports';
 
@@ -64,7 +64,8 @@ const labels: Record<Job['state'], string> = {
 };
 
 function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
-  const { actor, directory } = session;
+  const { actor } = session;
+  const [directory, setDirectory] = useState(session.directory);
   const [sessionExpired, setSessionExpired] = useState(false);
   const api = useMemo(() => new StaffApi(actor.id, undefined, undefined, () => setSessionExpired(true)), [actor.id]);
   const store = useMemo(() => new OutboxStore(), [actor.id]);
@@ -81,7 +82,20 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const visible = areas.filter(area => can(actor, area.role));
   const active = visible.find(area => area.id === section) ?? visible[0];
   const games = directory.tournaments.flatMap(tournament => tournament.games);
-  const game = games.find(item => item.id === preferredGameId) ?? (games.length === 1 ? games[0] : undefined);
+  const availableGame = games.find(item => item.id === preferredGameId) ?? (games.length === 1 ? games[0] : undefined);
+  const previousGame = useRef<Game | undefined>(undefined);
+  // Keep the current capture mounted until its draft is safely persisted, even if
+  // access to the selected game was revoked while the camera was reading it.
+  const game = captureUnsafe ? previousGame.current ?? availableGame : availableGame;
+  useEffect(() => { if (!captureUnsafe) previousGame.current = availableGame; }, [captureUnsafe, availableGame]);
+  const revoked = !!game && !games.some(item => item.id === game.id);
+  useEffect(() => {
+    if (!captureUnsafe && preferredGameId && !games.some(item => item.id === preferredGameId)) {
+      sessionStorage.removeItem(gamePreference);
+      choose('');
+      setDirty(false);
+    }
+  }, [captureUnsafe, preferredGameId, games, gamePreference]);
   const gameId = game?.id ?? '';
   const gameApi = useMemo(() => api.forGame(gameId), [api, gameId]);
   const gameJobs = useMemo(() => jobs.filter(job => job.gameId === gameId), [jobs, gameId]);
@@ -102,16 +116,26 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
       if (navigator.onLine && !sessionExpired) void queue.flush().catch(() => setFailure('Очередь не удалось сохранить.'));
       void update();
     }
-    function connected() { setOnline(navigator.onLine); tick(); }
+    function connected() { setOnline(navigator.onLine); tick(); void checkSession(); }
     let checkingSession = false;
     async function checkSession() {
       if (checkingSession || sessionExpired || !navigator.onLine) return;
       checkingSession = true;
       try {
         const latest = await getSession();
-        if (!closed && (latest.id !== actor.id || [...latest.roles].sort().join() !== [...actor.roles].sort().join())) api.invalidateSession();
+        if (closed) return;
+        if (latest.id !== actor.id || [...latest.roles].sort().join() !== [...actor.roles].sort().join()) {
+          api.invalidateSession();
+          return;
+        }
+        const refreshed = await getDirectory();
+        if (!closed) setDirectory(previous =>
+          JSON.stringify(previous) === JSON.stringify(refreshed) ? previous : refreshed);
       } catch (error) {
-        if (!closed && error instanceof ApiError && error.status === 401) api.invalidateSession();
+        if (!closed && error instanceof ApiError) {
+          if (error.status === 401) api.invalidateSession();
+          else if (error.status === 403) setDirectory({ tournaments: [] });
+        }
       } finally { checkingSession = false; }
     }
     queue.changed.addEventListener('change', update);
@@ -151,6 +175,16 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
     choose(id);
   }
 
+  async function retryPhoto(job: Job) {
+    if (sessionExpired || !games.some(game => game.id === job.gameId)) return;
+    if (!window.confirm('Повторно отправить сохранённый снимок?')) return;
+    try {
+      if (await queue.retryPhoto(job) && navigator.onLine) await queue.flush();
+    } catch {
+      setFailure('Не удалось повторить отправку. Снимок сохранён в очереди.');
+    }
+  }
+
   async function logout() {
     if (captureUnsafe) return;
     if (dirty && !window.confirm('Есть неподтверждённые снимки. Выйти?')) return;
@@ -184,11 +218,12 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
       </nav>
       <main className="content">
         {failure && <p role="alert">{failure}</p>}
+        {revoked && captureUnsafe && <p role="alert">Доступ к игре изменился. Сначала завершите сохранение снимка на устройстве.</p>}
         {sessionExpired && captureUnsafe && <p role="alert">Сеанс изменился. Сначала завершите сохранение снимка на устройстве.</p>}
         {sessionExpired && !captureUnsafe ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
           : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
               game={game} games={games} api={gameApi} queue={queue} drafts={store} jobs={gameJobs}
-              online={online && !sessionExpired} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe}/>
+              online={online && !sessionExpired && !revoked} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe}/>
             : active ? <section className="panel stack">
                 <h1>{active.title}</h1>
                 <p>{games.length > 0 ? 'Выберите игру в верхней панели.' : 'Нет доступных игр.'}</p>
@@ -199,6 +234,8 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
           {jobs.length === 0 ? <p>Очередь пуста.</p> : <ul>
             {jobs.slice().reverse().map(job => <li key={job.key}>
               <span>{job.label} · {labels[job.state]} {job.error && '· ' + message(job.error)}</span>
+              {canRetryPhoto(job) && !sessionExpired && games.some(game => game.id === job.gameId) &&
+                <button onClick={() => void retryPhoto(job)}>Повторить отправку</button>}
               {(job.state === 'done' || job.state === 'conflict') && <button className="quiet"
                 onClick={() => {
                   if (job.state === 'done' || window.confirm('Удалить сохранённое действие?'))

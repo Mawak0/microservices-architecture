@@ -1,6 +1,6 @@
 import { ApiError } from './api';
 import type { CaptureDraft, CaptureDrafts } from './ports';
-import { assignmentAction, pendingAssignment, type Job, type JobStore } from './queue';
+import { assignmentAction, canRetryPhoto, pendingAssignment, type Job, type JobStore } from './queue';
 
 const draftScope = (actorId: string, gameId: string) => JSON.stringify([actorId, gameId]);
 const draftKey = (actorId: string, gameId: string, key: string) => JSON.stringify([actorId, gameId, key]);
@@ -163,6 +163,22 @@ export class OutboxStore implements JobStore, CaptureDrafts {
       current.onsuccess = () => {
         if ((current.result as StoredDraft | undefined)?.draft.key !== expectedKey) return done(false);
         drafts.delete(key);
+        done(true);
+      };
+    });
+  }
+
+  retryPhoto(previous: Job, key: string, createdAt: number): Promise<boolean> {
+    return this.write(['operations'], (tx, done) => {
+      const store = tx.objectStore('operations');
+      const request = store.get(previous.key);
+      request.onsuccess = () => {
+        const current = request.result as Job | undefined;
+        if (!current || !sameRecord(current, previous) || !canRetryPhoto(current) || !key || key === current.key)
+          return done(false);
+        store.add({ ...current, key, createdAt, state: 'queued', operation: undefined,
+          resultId: undefined, error: undefined, localVersion: 0 });
+        store.delete(current.key);
         done(true);
       };
     });

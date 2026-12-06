@@ -26,6 +26,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   const mounted = useRef(true);
   const next = useRef<Promise<Work | undefined> | undefined>(undefined);
   const handledRetakeConflicts = useRef(new Set<string>());
+  const observedTransition = useRef<string>(undefined);
 
   const activityPath = filterUrl('/checks/activity', { gameId: game.id, offset: recentOffset, limit: 12 });
   const activity = useQuery(signal => api.read<Activity>('review', activityPath, signal), [api, activityPath, online, jobs]);
@@ -142,23 +143,52 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   }, [jobs, work, busy, activity.reload, counts.reload]);
 
   useEffect(() => {
-    if (!transition || busy || !result) return;
-    if (result.state === 'conflict') {
-      continueAfter(undefined);
-      setStatus('');
-      fail(message(result.error));
-    } else if (result.state === 'done' && online) {
+    if (transition && result) observedTransition.current = transition.key;
+    if (!transition || busy) return;
+    if (!result && (!online || !queue.list && observedTransition.current !== transition.key)) return;
+    let closed = false;
+    let timer: number | undefined;
+    function retry() {
+      if (!closed) timer = window.setTimeout(() => void inspect(), 1000);
+    }
+    async function inspect() {
+      let current = result;
+      if (!current && queue.list) {
+        try { current = (await queue.list()).find(job => job.key === transition!.key); }
+        catch { retry(); return; }
+      }
+      if (closed || action.current) return;
+      if (current && pending(current)) {
+        // A newly saved job may not yet be in the cabinet snapshot. Even if another
+        // tab finishes and removes it between snapshots, the durable queue is authoritative.
+        if (!result) retry();
+        return;
+      }
+      if (current?.state === 'conflict') {
+        continueAfter(undefined);
+        setStatus('');
+        fail(message(current.error));
+        return;
+      }
+      if (!online) return;
+      const completed = current?.state === 'done';
       continueAfter(undefined);
       void run(async () => {
-        const item = await acquire(transition.lane, transition.completedWork);
+        // A missing entry is not proof of success: another tab may have removed
+        // a completed or rejected command. Recover live server assignments first.
+        const item = await acquire(transition!.lane, completed ? transition!.completedWork : undefined);
         if (mounted.current) {
           show(item);
-          setStatus(item ? 'Действие записано сервером.' : 'Действие записано. Доступных заданий пока нет.');
+          setStatus(completed
+            ? item ? 'Действие записано сервером.' : 'Действие записано. Доступных заданий пока нет.'
+            : item ? 'Актуальное назначение восстановлено.' : 'Актуальные назначения проверены. Доступных заданий пока нет.');
           counts.reload();
         }
       });
     }
-  }, [api, busy, counts.reload, game.id, online, result, transition]);
+    void inspect();
+    return () => { closed = true; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [api, busy, counts.reload, game.id, online, queue, result, transition]);
 
   function finish(verdict: Verdict | 'retake' | 'upheld' | 'corrected') {
     if (!work || paused || !validLease(work) || action.current || jobs.some(job => pendingAssignment(job, work.check.lease?.token))) return;

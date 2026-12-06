@@ -314,3 +314,20 @@ it.each([401, 409])('invalidates the whole session after status %i and retains q
   expect(await advance(job, api)).toEqual(job);
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+it('atomically replaces one definitively rejected photo across tabs without resurrecting stale records', async () => {
+  const factory = new IDBFactory();
+  const first = new OutboxStore(factory), second = new OutboxStore(factory);
+  const rejected: Job = { ...job, path: '/receipts/receipt/retakes', state: 'conflict',
+    error: 'RETAKE_APPROVAL_REQUIRED', body: { qrToken: 'qr', imageBase64: 'cGhvdG8=',
+      imageMediaType: 'image/jpeg', legibilityConfirmed: true, retakeId: 'r', checkId: 'c' } };
+  await first.create(rejected);
+  expect(await Promise.all([first.retryPhoto(rejected, 'new-1', 1),
+    second.retryPhoto(rejected, 'new-2', 1)])).toEqual(expect.arrayContaining([true, false]));
+  const entries = await first.list(job.actorId);
+  expect(entries).toHaveLength(1);
+  expect(entries[0]).toMatchObject({ state: 'queued', body: rejected.body });
+  expect(entries[0].key).not.toBe(rejected.key);
+  expect(await second.update(rejected, { ...rejected, state: 'done' })).toBe(false);
+  expect(await second.delete(rejected)).toBe(false);
+});

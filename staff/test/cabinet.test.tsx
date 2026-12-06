@@ -118,3 +118,48 @@ it('does not reload an idle list when the local outbox is polled, but refreshes 
   fireEvent.focus(window);
   await waitFor(() => expect(reads()).toBe(2));
 }, 10_000);
+
+
+it('refreshes accessible games when the cabinet regains focus', async () => {
+  const actor = { id: 'revoked-game-user', roles: ['checker'] };
+  sessionStorage.setItem('staff-game:' + actor.id, 'g');
+  let available: unknown = directory;
+  vi.stubGlobal('fetch', vi.fn(async (path: string) =>
+    path === '/api/session' ? answer(actor) : answer(available)));
+  render(<StaffApp areas={areas}/>);
+  expect(await screen.findByText('Бонусы · проверка')).toBeDefined();
+  available = { tournaments: [] };
+  fireEvent(window, new Event('focus'));
+  await waitFor(() => expect(screen.queryByText('Бонусы · проверка')).toBeNull());
+  expect(screen.queryByRole('option', { name: 'Бонусы' })).toBeNull();
+  expect(sessionStorage.getItem('staff-game:' + actor.id)).toBeNull();
+});
+
+it('retries a rejected retake with its saved image and a fresh command key only after confirmation', async () => {
+  const actor = { id: 'retry-photo-user', roles: ['observer'] };
+  const body = { qrToken: 'qr', imageBase64: 'cGhvdG8=', imageMediaType: 'image/jpeg',
+    legibilityConfirmed: true, checkId: 'check', retakeId: 'retake' };
+  const store = new OutboxStore();
+  await store.create({ actorId: actor.id, gameId: 'g', key: 'rejected-photo', path: '/receipts/receipt/retakes',
+    service: 'intake', state: 'conflict', label: 'Пересъёмка', createdAt: 0, body, error: 'RETAKE_APPROVAL_REQUIRED' });
+  let submit: RequestInit | undefined;
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === '/api/session') return answer(actor);
+    if (path === '/api/context') return answer(directory);
+    submit = init;
+    return answer({ id: 'stored-retake' });
+  }));
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  render(<StaffApp areas={areas}/>);
+  const retry = await screen.findByText('Повторить отправку');
+  fireEvent.click(retry);
+  expect(submit).toBeUndefined();
+  fireEvent.click(retry);
+  await waitFor(async () => {
+    const [job] = await store.list(actor.id);
+    expect(job.state).toBe('done');
+    expect(job.key).not.toBe('rejected-photo');
+  });
+  expect(JSON.parse(String(submit?.body))).toEqual(body);
+  expect(new Headers(submit?.headers).get('Idempotency-Key')).not.toBe('rejected-photo');
+});

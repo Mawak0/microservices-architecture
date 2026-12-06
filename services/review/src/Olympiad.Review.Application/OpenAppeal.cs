@@ -15,6 +15,11 @@ public sealed class OpenAppeal(ITransactions transactions, CheckQueries checks,
         {
             var current = s.Check(checkId);
             eligibility.Require(game, current, now);
+            // Read the publication fence within the same serializable transaction as
+            // the appeal and quota writes, even when the captured clock predates it.
+            RetakeActions.RequireMutable(s, current.Receipt.GameId);
+            if (game.Status is "completed" or "published" or "finished")
+                throw new DomainFailure("REVIEW_FINALIZED");
             if (current.Retake is not null || current.Verdict is null) throw new DomainFailure("CHECK_NOT_REVIEWED");
             if (s.Appeals.Exists(game.Id, current.Receipt.TeamId, current.Receipt.TaskId))
                 throw new DomainFailure("APPEAL_ALREADY_USED");

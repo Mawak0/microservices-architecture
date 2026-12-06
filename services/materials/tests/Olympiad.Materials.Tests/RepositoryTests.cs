@@ -80,7 +80,7 @@ public sealed class RepositoryTests
             var pending = await s.PrintJobs.FindNextPendingAsync(now, ct); Assert.NotNull(pending);
             Assert.Equal("Математическая олимпиада", pending.Snapshot.Parameters["heading"].Display);
             Assert.True(pending.TryStart("token", now, TimeSpan.FromMinutes(1))); await s.PrintJobs.SaveAsync(pending, ct);
-            pending.Complete("token", "/artifact"); await s.PrintJobs.StoreArtifactAsync(pending.Id, new("object", "application/pdf", 3, "hash"), ct); await s.PrintJobs.SaveAsync(pending, ct); return true;
+            pending.Complete("token", now, "/artifact"); await s.PrintJobs.StoreArtifactAsync(pending.Id, new("object", "application/pdf", 3, "hash"), ct); await s.PrintJobs.SaveAsync(pending, ct); return true;
         }, default);
         await store.ExecuteAsync(async (s, ct) =>
         {

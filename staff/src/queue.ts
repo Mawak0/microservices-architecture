@@ -19,6 +19,7 @@ export interface JobStore {
   create(job: Job, consumeDraft?: boolean): Promise<Job>;
   update(previous: Job, job: Job): Promise<boolean>;
   delete(job: Job): Promise<boolean>;
+  retryPhoto(previous: Job, key: string, createdAt: number): Promise<boolean>;
 }
 interface RemoteStatus { status: string; resourceId?: string; code?: string; lastError?: string }
 /** All terminal actions on the same assignment compete for one local lease. */
@@ -27,6 +28,20 @@ export const assignmentAction = (job: Command) => job.service === 'review' && !!
 export const pendingAssignment = (job: Job, token?: string) =>
   !!token && job.token === token && assignmentAction(job) && pending(job.state);
 const pending = (state: JobState) => state === 'queued' || state === 'accepted';
+// A new key is safe only after a definitive business rejection that can stop
+// applying when the admission state changes. A transport error, status lookup
+// failure or a stale retake must never create another submission.
+export function canRetryPhoto(job: Job): boolean {
+  if (job.state !== 'conflict' || job.service !== 'intake' ||
+      (job.method ?? 'POST') !== 'POST' ||
+      job.error !== 'RETAKE_APPROVAL_REQUIRED') return false;
+  const body = job.body as { qrToken?: string; imageBase64?: string; imageMediaType?: string;
+    legibilityConfirmed?: boolean; gameId?: string; retakeId?: string; checkId?: string } | undefined;
+  if (body?.legibilityConfirmed !== true || !body.qrToken || !body.imageBase64 ||
+      !['image/png', 'image/jpeg'].includes(body.imageMediaType ?? '')) return false;
+  return /^\/receipts\/[^/]+\/retakes$/.test(job.path) && !!body.retakeId && !!body.checkId;
+}
+
 type Lock = (name: string, run: () => Promise<void>) => Promise<unknown>;
 
 export const lockTab: Lock = (name, run) =>
@@ -54,6 +69,13 @@ export class OperationQueue {
   async remove(job: Job) {
     if (job.actorId !== this.api.actorId || pending(job.state)) return;
     if (await this.store.delete(job)) this.notify();
+  }
+
+  async retryPhoto(job: Job): Promise<boolean> {
+    if (job.actorId !== this.api.actorId || !canRetryPhoto(job)) return false;
+    const retried = await this.store.retryPhoto(job, crypto.randomUUID(), Date.now());
+    this.notify();
+    return retried;
   }
 
   flush(): Promise<unknown> {
