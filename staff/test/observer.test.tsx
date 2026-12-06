@@ -17,9 +17,9 @@ function context(role = 'observer', online = true) {
     read: vi.fn(async (_, path: string) => {
       if (path.startsWith('/retakes')) return page([{ id: 'retake', checkId: 'check', receiptId: 'receipt',
         teamId: 'team', taskNumber: '3', requiresApproval: true, approved: true }]);
-      if (path.startsWith('/checks/search')) return page([{ id: 'check', taskNumber: '3' }]);
+      if (path.startsWith('/checks/search')) return page([{ id: 'check', receiptId: 'receipt', gameId: 'game', teamId: 'team', taskNumber: '3' }]);
       if (path.endsWith('/appeal-availability')) return { allowed: true, remaining: 2 };
-      if (path.startsWith('/receipts')) return page([{ id: 'receipt', teamId: 'team', taskNumber: '3', acceptedAt: '2026-11-22T12:00:00Z' }]);
+      if (path.startsWith('/receipts')) return page([{ id: 'receipt', blankId: 'blank', teamId: 'team', taskNumber: '3', acceptedAt: '2026-11-22T12:00:00Z' }]);
       if (path.startsWith('/blanks')) return page([{ id: 'blank', number: 1, taskNumber: '3' }]);
       if (path.startsWith('/print-jobs')) return page([{ id: 'print-1', status: 'completed' }]);
       if (path.startsWith('/kits?')) return page([{ id: 'kit' }]);
