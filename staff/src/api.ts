@@ -93,5 +93,5 @@ export class StaffApi {
   }
 }
 
-export const getSession = () => fetch('/api/session').then(json<Actor>);
+export const getSession = () => fetch('/api/session', { signal: AbortSignal.timeout(8_000) }).then(json<Actor>);
 export const getDirectory = () => fetch('/api/context').then(json<Directory>);
