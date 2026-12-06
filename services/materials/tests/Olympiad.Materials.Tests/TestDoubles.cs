@@ -66,7 +66,7 @@ internal sealed class MemoryTransactions : IMaterialsTransactions, IMaterialsSes
         try { return await action(this, cancellationToken); }
         catch { (sequence, blanks, kits, jobs, artifacts, replays, pending) = saved; throw; }
     }
-    private static PrintJob Clone(PrintJob job) => new(job.Id, job.GameId, job.TeamId, job.Snapshot, job.Status, job.ArtifactUrl, job.Error, job.ProcessingToken, job.ProcessingExpiresAt);
+    private static PrintJob Clone(PrintJob job) => new(job.Id, job.GameId, job.TeamId, job.Snapshot, job.Status, job.ArtifactUrl, job.Error, job.ProcessingToken, job.ProcessingExpiresAt, job.NextAttemptAt, job.StorageFailures);
     public Task<long> ReserveNumbersAsync(int count, CancellationToken cancellationToken) { var first = sequence + 1; sequence += count; return Task.FromResult(first); }
     public Task AddAsync(AnswerBlank blank, CancellationToken cancellationToken)
     {
@@ -82,7 +82,7 @@ internal sealed class MemoryTransactions : IMaterialsTransactions, IMaterialsSes
     Task<PrintJob?> IPrintJobRepository.FindAsync(string id, CancellationToken cancellationToken) => Task.FromResult(jobs.TryGetValue(id, out var job) ? Clone(job) : null);
     public Task<PrintJob?> FindNextPendingAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var job = jobs.Values.FirstOrDefault(j => j.Status == PrintStatus.Pending || (j.Status == PrintStatus.Running && j.ProcessingExpiresAt <= now));
+        var job = jobs.Values.FirstOrDefault(j => (j.Status == PrintStatus.Pending && (j.NextAttemptAt is null || j.NextAttemptAt <= now)) || (j.Status == PrintStatus.Running && j.ProcessingExpiresAt <= now));
         return Task.FromResult(job is null ? null : Clone(job));
     }
     public Task SaveAsync(PrintJob job, CancellationToken cancellationToken) { jobs[job.Id] = Clone(job); return Task.CompletedTask; }

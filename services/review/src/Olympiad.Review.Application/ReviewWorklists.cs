@@ -5,7 +5,7 @@ public sealed record ReviewSearch(string GameId, string? TeamId, string? TaskId,
     string? BlankId, string? Id, int Offset, int Limit);
 public sealed record CheckSummary(string Id, string ReceiptId, string GameId, string TeamId, string TaskId,
     string TaskNumber, string Status, string? Verdict, int Revision);
-public sealed record ReviewerActivity(IReadOnlyList<CheckView> Assignments, IReadOnlyList<CheckSummary> Decisions, int? NextOffset);
+public sealed record ReviewerActivity(IReadOnlyList<CheckView> Assignments, IReadOnlyList<CheckSummary> Decisions, int? NextOffset, IReadOnlyList<AppealView>? ActiveAppeals = null);
 
 public interface IReviewWorklistReader
 {

@@ -218,7 +218,7 @@ describe('ТЗ: проверка и апелляции', { concurrency: false },
   });
   it('R27 административная коррекция доступна в домино и не возвращает квоту', async () => {
     const s = await setup({ system: 'domino' }), c = await checked(s);
-    const changed = expectStatus(await api('POST', `/checks/${c.id}/corrections`, { body: { verdict: 'correct', reason: 'Исправление администратором' } }), 200);
+    const changed = expectStatus(await api('POST', `/checks/${c.id}/corrections`, { body: { verdict: 'correct', reason: 'Исправление администратором', revision: c.revision, imageVersion: c.imageVersion } }), 200);
     assert.equal(changed.originalVerdict, 'incorrect'); assert.equal(changed.verdict, 'correct'); assert.equal(changed.history.length, 2);
     assert.equal((await quota(s)).used, 0);
     const corrected = await eventually(() => events(s.game.id, 'VerdictCorrected'), e => e.length > 0);
