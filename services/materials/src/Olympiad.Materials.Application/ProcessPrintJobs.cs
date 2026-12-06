@@ -30,7 +30,20 @@ public sealed class ProcessPrintJobs(IMaterialsTransactions transactions, IPdfRe
             return true;
         }
         // Upload outside the local database transaction. A stale worker gets its own immutable object key.
-        var artifact = await artifacts.SaveAsync(job.Id, token, bytes, cancellationToken);
+        PrintArtifact artifact;
+        try { artifact = await artifacts.SaveAsync(job.Id, token, bytes, cancellationToken); }
+        catch (DependencyUnavailableException)
+        {
+            var failedAt = await clock.UtcNowAsync(cancellationToken);
+            await transactions.ExecuteAsync(async (s, ct) =>
+            {
+                var current = await s.PrintJobs.FindAsync(job.Id, ct) ?? throw new InvalidOperationException("Missing print job.");
+                if (!current.RetryStorage(token, failedAt)) return false;
+                await s.PrintJobs.SaveAsync(current, ct);
+                return true;
+            }, cancellationToken);
+            return true;
+        }
         var completedAt = await clock.UtcNowAsync(cancellationToken);
         await transactions.ExecuteAsync(async (s, ct) =>
         {
