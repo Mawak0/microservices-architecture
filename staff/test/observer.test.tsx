@@ -463,3 +463,51 @@ it('restores both tabs’ distinct captures after session expiry, including a ca
   }
   expect(await new OutboxStore(factory).list(props.actor.id)).toEqual([]);
 });
+
+it('keeps the appeal reason and authorization attached to the selected receipt despite reversed responses', async () => {
+  const { props, api, queue } = context();
+  const a = { id: 'receipt-a', blankId: 'blank-a', teamId: 'team', taskNumber: '3', acceptedAt: '2026-11-22T12:00:00Z' };
+  const b = { ...a, id: 'receipt-b', blankId: 'blank-b' };
+  let finishA!: (value: unknown) => void;
+  const delayed = new Promise(resolve => { finishA = resolve; });
+  const original = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => {
+    if (path.startsWith('/receipts')) return Promise.resolve(page([a, b]));
+    if (path.includes('receiptId=receipt-a')) return delayed as ReturnType<typeof original>;
+    if (path.includes('receiptId=receipt-b')) return Promise.resolve(page([{ ...b, id: 'check-b', receiptId: b.id, gameId: 'game' }]));
+    return original(service, path);
+  });
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<Lookup {...props}/>);
+  const buttons = await screen.findAllByRole('button', { name: 'Апелляция' });
+  fireEvent.click(buttons[0]);
+  fireEvent.click(buttons[1]);
+  await screen.findByText(/Доступно обращений/);
+  fireEvent.change(screen.getByLabelText('Причина'), { target: { value: 'Только второй бланк' } });
+  await act(async () => finishA(page([{ ...a, id: 'check-a', receiptId: a.id, gameId: 'game' }])));
+  fireEvent.click(screen.getByText('Подать апелляцию'));
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1));
+  expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ body: { checkId: 'check-b', reason: 'Только второй бланк' } });
+});
+
+it('does not show or submit stale blank IDs after a print filter changes', async () => {
+  const { props, api, queue } = context('admin');
+  let finish!: (value: unknown) => void;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  const original = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path.startsWith('/blanks') && path.includes('taskId=task')
+    ? delayed as ReturnType<typeof original> : original(service, path));
+  render(<Printing {...props}/>);
+  fireEvent.click(await screen.findByLabelText(/№ 1/));
+  fireEvent.change(screen.getByLabelText('Задача'), { target: { value: 'task' } });
+  expect(screen.queryByLabelText(/№ 1/)).toBeNull();
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Подготовить PDF' });
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(submit);
+  expect(queue.enqueue).not.toHaveBeenCalled();
+  await act(async () => finish(page([{ id: 'new-blank', number: 2, taskNumber: '3' }])));
+  fireEvent.click(await screen.findByLabelText(/№ 2/));
+  fireEvent.click(submit);
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1));
+  expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ body: { blankIds: ['new-blank'] } });
+});

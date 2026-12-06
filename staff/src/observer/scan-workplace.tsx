@@ -17,7 +17,7 @@ export function ScanWorkplace(ctx: Workstation) {
   const { draft, restoring, storageError, unsaved, validation } = capture;
   const [retakeOffset, setRetakeOffset] = useState(0);
   const retakes = useQuery(signal => api.read<Page<Retake>>('review', filterUrl('/retakes', { gameId: game.id, offset: retakeOffset, limit: 30 }), signal),
-    [api, game.id, retakeOffset, online, ctx.jobs]);
+    [api, game.id, retakeOffset, online, ctx.jobs], 10_000);
   const [selectedRetake, pickRetake] = useState<Retake>();
   const retake = draft ? draft.retake : selectedRetake;
   const [problem, setProblem] = useState('');

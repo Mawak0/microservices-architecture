@@ -300,3 +300,47 @@ it('does not correct a current verdict using a historical photograph', async () 
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/checks/check-3/corrections',
     body: { revision: 1, imageVersion: 2, reason: 'После сверки', verdict: 'correct' } });
 });
+
+it('shows unused assignments from another game and returns them through the same durable queue', async () => {
+  const { props, api, queue } = context();
+  const other = { ...props.game, id: 'g2', name: 'Другая игра' };
+  const original = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path.includes('gameId=g2') && path.startsWith('/checks/activity')
+    ? Promise.resolve({ assignments: [check(9)], decisions: [], nextOffset: null })
+    : original(service, path));
+  render(<Checker {...props} games={[props.game, other]}/>);
+  await screen.findByText('Другая игра · Ответ · задача 9');
+  fireEvent.click(screen.getByText('Вернуть в очередь'));
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1));
+  expect(queue.enqueue).toHaveBeenCalledWith('g2', expect.any(String), expect.objectContaining({
+    path: '/checks/check-9/release', token: 'token-9' }));
+});
+
+it('does not reuse a live assignment with a pending verdict after reload', async () => {
+  const { props, api } = context();
+  const original = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path.startsWith('/checks/activity') ?
+    Promise.resolve({ assignments: [check(8)], decisions: [], nextOffset: null }) : original(service, path));
+  const saved = { actorId: 'alice', gameId: 'g', key: 'saved', service: 'review', path: '/checks/check-8/verdict',
+    token: 'token-8', label: 'Вердикт', state: 'queued', createdAt: 0 } as Job;
+  render(<Checker {...props} jobs={[saved]}/>);
+  fireEvent.click(await screen.findByText('Взять следующую карточку'));
+  await screen.findByAltText('Бланк задачи 1');
+  expect(screen.queryByAltText('Бланк задачи 8')).toBeNull();
+});
+
+it('cancels only the selected current ticket with an explicit reason', async () => {
+  const { props, api, queue } = context();
+  const original = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path === '/checks/check-3'
+    ? Promise.resolve(check(3, 'awaiting-retake')) : original(service, path));
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<Administration {...props}/>);
+  fireEvent.click(await screen.findByText('Открыть дело'));
+  await screen.findByAltText('Версия 2');
+  fireEvent.change(screen.getByLabelText('Причина'), { target: { value: 'Исходное фото читается' } });
+  fireEvent.click(screen.getByText('Отменить пересъёмку'));
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1));
+  expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/checks/check-3/retakes/request-1/cancel',
+    body: { reason: 'Исходное фото читается' } });
+});
