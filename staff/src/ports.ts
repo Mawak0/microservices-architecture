@@ -22,7 +22,7 @@ export interface CaptureDraft {
   validationError?: string;
 }
 export interface CaptureDrafts {
-  loadDraft(actorId: string, gameId: string): Promise<CaptureDraft | undefined>;
+  loadDrafts(actorId: string, gameId: string): Promise<CaptureDraft[]>;
   saveDraft(actorId: string, gameId: string, draft: CaptureDraft, expectedKey?: string, expectedVersion?: number): Promise<boolean>;
   clearDraft(actorId: string, gameId: string, key: string): Promise<boolean>;
 }

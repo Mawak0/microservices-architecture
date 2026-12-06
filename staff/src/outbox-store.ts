@@ -2,7 +2,9 @@ import { ApiError } from './api';
 import type { CaptureDraft, CaptureDrafts } from './ports';
 import type { Job, JobStore } from './queue';
 
-const draftKey = (actorId: string, gameId: string) => JSON.stringify([actorId, gameId]);
+const draftScope = (actorId: string, gameId: string) => JSON.stringify([actorId, gameId]);
+const draftKey = (actorId: string, gameId: string, key: string) => JSON.stringify([actorId, gameId, key]);
+interface StoredDraft { scope: string; draft: CaptureDraft }
 const sameRecord = (current?: Job, previous?: Job) => !!current && !!previous &&
   current.actorId === previous.actorId && current.gameId === previous.gameId &&
   current.key === previous.key && (current.localVersion ?? 0) === (previous.localVersion ?? 0);
@@ -33,13 +35,30 @@ export class OutboxStore implements JobStore, CaptureDrafts {
 
   constructor(factory: IDBFactory = indexedDB, name = 'olympiad-staff') {
     this.opened = new Promise((resolve, reject) => {
-      const open = factory.open(name, 3);
+      const open = factory.open(name, 4);
       open.onupgradeneeded = () => {
         if (!open.result.objectStoreNames.contains('operations')) {
           const store = open.result.createObjectStore('operations', { keyPath: 'key' });
           store.createIndex('actor', 'actorId');
         }
-        if (!open.result.objectStoreNames.contains('drafts')) open.result.createObjectStore('drafts');
+        const drafts = open.result.objectStoreNames.contains('drafts')
+          ? open.transaction!.objectStore('drafts') : open.result.createObjectStore('drafts');
+        drafts.createIndex('scope', 'scope');
+        // The v2/v3 store used one JSON key per actor and game. Migrate in the
+        // upgrade transaction so a failed migration cannot delete a draft.
+        const entries = drafts.openCursor();
+        entries.onsuccess = () => {
+          const entry = entries.result;
+          if (!entry) return;
+          const parts = JSON.parse(String(entry.key)) as string[];
+          if (parts.length === 2) {
+            const [actorId, gameId] = parts;
+            const draft = entry.value as CaptureDraft;
+            drafts.add({ scope: draftScope(actorId, gameId), draft }, draftKey(actorId, gameId, draft.key));
+            entry.delete();
+          }
+          entry.continue();
+        };
       };
       open.onsuccess = () => { open.result.onversionchange = () => open.result.close(); resolve(open.result); };
       open.onerror = () => reject(open.error);
@@ -73,10 +92,10 @@ export class OutboxStore implements JobStore, CaptureDrafts {
         }
 
         const drafts = tx.objectStore('drafts');
-        const key = draftKey(job.actorId, job.gameId);
+        const key = draftKey(job.actorId, job.gameId, job.key);
         const current = drafts.get(key);
         current.onsuccess = () => {
-          const draft = current.result as CaptureDraft | undefined;
+          const draft = (current.result as StoredDraft | undefined)?.draft;
           if (draft?.key !== job.key || draft.validationError || !matchesCapture(job, draft))
             return fail(new ApiError(409, 'STALE_DRAFT'));
           store.add(job);
@@ -100,24 +119,26 @@ export class OutboxStore implements JobStore, CaptureDrafts {
     });
   }
 
-  loadDraft(actorId: string, gameId: string): Promise<CaptureDraft | undefined> {
-    return this.read('drafts', store => store.get(draftKey(actorId, gameId)));
+  async loadDrafts(actorId: string, gameId: string): Promise<CaptureDraft[]> {
+    const records = await this.read<StoredDraft[]>('drafts', store => store.index('scope').getAll(draftScope(actorId, gameId)));
+    return records.map(record => record.draft);
   }
 
   saveDraft(actorId: string, gameId: string, draft: CaptureDraft, expectedKey?: string, expectedVersion = 0): Promise<boolean> {
     return this.write<boolean>(['drafts', 'operations'], (tx, done) => {
       const drafts = tx.objectStore('drafts');
-      const key = draftKey(actorId, gameId);
+      const key = draftKey(actorId, gameId, draft.key);
       const current = drafts.get(key);
       current.onsuccess = () => {
-        const saved = current.result as CaptureDraft | undefined;
+        const saved = (current.result as StoredDraft | undefined)?.draft;
         if (saved?.key !== expectedKey ||
             (saved && (draft.key !== expectedKey || (saved.localVersion ?? 0) !== expectedVersion ||
               !samePhoto(saved, draft)))) return done(false);
         const operation = tx.objectStore('operations').get(draft.key);
         operation.onsuccess = () => {
           if (operation.result) return done(false);
-          drafts.put(saved ? { ...draft, localVersion: expectedVersion + 1 } : draft, key);
+          drafts.put({ scope: draftScope(actorId, gameId),
+            draft: saved ? { ...draft, localVersion: expectedVersion + 1 } : draft }, key);
           done(true);
         };
       };
@@ -127,10 +148,10 @@ export class OutboxStore implements JobStore, CaptureDrafts {
   clearDraft(actorId: string, gameId: string, expectedKey: string): Promise<boolean> {
     return this.write<boolean>(['drafts'], (tx, done) => {
       const drafts = tx.objectStore('drafts');
-      const key = draftKey(actorId, gameId);
+      const key = draftKey(actorId, gameId, expectedKey);
       const current = drafts.get(key);
       current.onsuccess = () => {
-        if (current.result?.key !== expectedKey) return done(false);
+        if ((current.result as StoredDraft | undefined)?.draft.key !== expectedKey) return done(false);
         drafts.delete(key);
         done(true);
       };

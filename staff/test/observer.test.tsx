@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
 import { ApiError, type Command } from '../src/api';
@@ -36,7 +36,7 @@ function context(role = 'observer', online = true) {
     store.create({ ...command, key: command.key ?? crypto.randomUUID(), actorId: 'alice', gameId, label,
       state: 'queued', createdAt: Date.now() }, consume)), flush: vi.fn(async () => {}) };
   const drafts = {
-    loadDraft: vi.fn(store.loadDraft.bind(store)),
+    loadDrafts: vi.fn(store.loadDrafts.bind(store)),
     saveDraft: vi.fn(store.saveDraft.bind(store)),
     clearDraft: vi.fn(store.clearDraft.bind(store)),
   };
@@ -166,7 +166,7 @@ it('restores an unconfirmed capture after leaving the screen and requires confir
   await screen.findByText(/Вектор · задача 3/);
   expect(drafts.saveDraft).toHaveBeenCalledWith('alice', 'game', expect.objectContaining({ scan }));
   expect(queue.enqueue).not.toHaveBeenCalled();
-  const key = (await store.loadDraft('alice', 'game'))!.key;
+  const key = (await store.loadDrafts('alice', 'game'))[0]!.key;
   first.unmount();
   render(<ScanWorkplace {...props}/>);
   await screen.findByAltText('Снимок для отправки');
@@ -207,7 +207,7 @@ it('can reach retake requests beyond the first thirty', async () => {
 });
 
 const sendButton = () => screen.getByRole<HTMLButtonElement>('button', { name: /Снимок чёткий/ });
-const stored = (store: OutboxStore) => store.loadDraft('alice', 'game');
+const stored = async (store: OutboxStore) => (await store.loadDrafts('alice', 'game'))[0];
 const preview = { blankId: 'blank', teamId: 'team', taskNumber: '3', modifier: { kind: 'add', value: 3 } };
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -265,25 +265,31 @@ it('retains a photograph through a local write failure, blocks sending, and retr
   expect(await stored(store)).toBeUndefined();
 });
 
-it('does not overwrite a draft another tab created while a new photograph was being read', async () => {
-  const { props, store, drafts } = context('observer', false);
+it('persists both independently captured photos and restores them after both tabs close', async () => {
+  const { props, store, drafts, queue } = context('observer', false);
   const ready = deferred<typeof scan>();
   vi.mocked(readScan).mockReturnValueOnce(ready.promise);
-  render(<ScanWorkplace {...props}/>);
+  const first = render(<ScanWorkplace {...props}/>);
   await choosePhoto();
   await waitFor(() => expect(readScan).toHaveBeenCalled());
   const other: CaptureDraft = { key: 'other-tab', scan: { ...scan, qrToken: 'other-qr', imageBase64: 'AQ==', url: 'data:image/png;base64,AQ==' } };
   await store.saveDraft('alice', 'game', other);
   await act(async () => ready.resolve(scan));
-  await screen.findByText(/В другой вкладке уже есть сохранённый снимок/);
-  expect(await stored(store)).toEqual(other);
-  expect(screen.getByAltText('Снимок для отправки').getAttribute('src')).toBe(scan.url);
-  expect(sendButton().disabled).toBe(true);
-  const key = drafts.saveDraft.mock.calls[0][2].key;
-  await store.clearDraft('alice', 'game', other.key);
-  fireEvent.click(screen.getByText('Повторить сохранение снимка'));
   await waitFor(() => expect(sendButton().disabled).toBe(false));
-  expect(await stored(store)).toMatchObject({ key, scan });
+  const key = drafts.saveDraft.mock.calls[0][2].key;
+  expect(await store.loadDrafts('alice', 'game')).toEqual(expect.arrayContaining([other, { key, scan }]));
+  expect(screen.getByAltText('Снимок для отправки').getAttribute('src')).toBe(scan.url);
+  first.unmount();
+
+  render(<ScanWorkplace {...props}/>);
+  const picker = await screen.findByLabelText<HTMLSelectElement>('Сохранённые снимки');
+  expect(Array.from(picker.options).map(option => option.value)).toEqual(expect.arrayContaining([key, other.key]));
+  fireEvent.change(picker, { target: { value: other.key } });
+  expect(screen.getByAltText('Снимок для отправки').getAttribute('src')).toBe(other.scan.url);
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(screen.getByAltText('Снимок для отправки').getAttribute('src')).toBe(scan.url));
+  expect(await store.loadDrafts('alice', 'game')).toEqual([{ key, scan }]);
+  expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ key: other.key, body: { imageBase64: other.scan.imageBase64 } });
 });
 
 it('does not delete another tab’s replacement draft on a stale discard or submit', async () => {
@@ -360,7 +366,7 @@ it('keeps a photo with a wrong original QR or invalid binding as a rejected draf
 it('keeps the original draft when reading local storage temporarily fails', async () => {
   const { props, drafts, store, queue } = context('observer', false);
   await store.saveDraft('alice', 'game', { key: 'stored', scan });
-  drafts.loadDraft.mockRejectedValueOnce(new DOMException('Unavailable'));
+  drafts.loadDrafts.mockRejectedValueOnce(new DOMException('Unavailable'));
   render(<ScanWorkplace {...props}/>);
   await screen.findByText(/Не удалось проверить локальное хранилище/);
   expect(screen.getByLabelText<HTMLInputElement>('Загрузить фото').disabled).toBe(true);
@@ -404,4 +410,56 @@ it('prevents leaving the cabinet while the photograph is not durable, then resto
   expect(screen.queryByAltText('Снимок для отправки')).toBeNull();
   fireEvent.change(picker, { target: { value: props.game.id } });
   expect((await screen.findByAltText('Снимок для отправки')).getAttribute('src')).toBe(scan.url);
+});
+
+it('restores both tabs’ distinct captures after session expiry, including a capture still being saved', async () => {
+  const { props } = context();
+  const factory = new IDBFactory();
+  vi.stubGlobal('indexedDB', factory);
+  let authenticated = true;
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/session' && !authenticated
+    ? Response.json({ code: 'UNAUTHORIZED' }, { status: 401 })
+    : Response.json(path === '/api/session' ? props.actor : path === '/api/context'
+      ? { tournaments: [{ id: 't', name: 'Турнир', games: [props.game] }] }
+      : path === '/api/intake/receipts/preview' ? preview : page([]))));
+  const areas = [{ id: 'scan', title: 'Приём бланков', role: 'observer', view: ScanWorkplace }];
+  const first = render(<StaffApp areas={areas}/>);
+  const second = render(<StaffApp areas={areas}/>);
+  const views = [within(first.container), within(second.container)];
+  const inputs = await Promise.all(views.map(view => view.findByLabelText<HTMLInputElement>('Загрузить фото')));
+  await waitFor(() => expect(inputs.every(input => !input.disabled)).toBe(true));
+  const another = { ...scan, qrToken: 'another-qr', imageBase64: 'Ag==', url: 'data:image/png;base64,Ag==' };
+  const pending = deferred<typeof scan>();
+  vi.mocked(readScan).mockResolvedValueOnce(scan).mockReturnValueOnce(pending.promise);
+  fireEvent.change(inputs[0], { target: { files: [file()] } });
+  fireEvent.change(inputs[1], { target: { files: [file()] } });
+  await views[0].findByText(/Снимок сохранён на устройстве/);
+  await waitFor(() => expect(readScan).toHaveBeenCalledTimes(2));
+
+  authenticated = false;
+  fireEvent.focus(window);
+  await views[0].findByText('Открыть кабинет заново');
+  await views[1].findByText(/Сначала завершите сохранение снимка/);
+  await act(async () => pending.resolve(another));
+  await views[1].findByText('Открыть кабинет заново');
+
+  const persisted = await new OutboxStore(factory).loadDrafts(props.actor.id, props.game.id);
+  expect(persisted).toHaveLength(2);
+  expect(persisted.map(item => item.scan)).toEqual(expect.arrayContaining([scan, another]));
+  expect(new Set(persisted.map(item => item.key)).size).toBe(2);
+  first.unmount();
+  second.unmount();
+
+  authenticated = true;
+  const restored = render(<StaffApp areas={areas}/>);
+  const view = within(restored.container);
+  const picker = await view.findByLabelText<HTMLSelectElement>('Сохранённые снимки');
+  expect(Array.from(picker.options).filter(item => item.value).map(item => item.value))
+    .toEqual(expect.arrayContaining(persisted.map(item => item.key)));
+  for (const item of persisted) {
+    fireEvent.change(picker, { target: { value: item.key } });
+    expect(view.getByAltText('Снимок для отправки').getAttribute('src')).toBe(item.scan.url);
+    await waitFor(() => expect(view.getByRole<HTMLButtonElement>('button', { name: /Снимок чёткий/ }).disabled).toBe(false));
+  }
+  expect(await new OutboxStore(factory).list(props.actor.id)).toEqual([]);
 });

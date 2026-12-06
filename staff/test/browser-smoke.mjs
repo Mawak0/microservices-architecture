@@ -128,6 +128,11 @@ try {
   });
   const capture = await observer.newPage();
   await selectGame(capture);
+  const secondCapture = await observer.newPage();
+  await selectGame(secondCapture);
+  // Both tabs may be ready before either has written an unconfirmed photo.
+  await waitFor('The first camera input is not ready', () => capture.getByLabel('Загрузить фото').isEnabled());
+  await waitFor('The second camera input is not ready', () => secondCapture.getByLabel('Загрузить фото').isEnabled());
   const preview = capture.waitForResponse(response => new URL(response.url()).pathname === '/api/intake/receipts/preview');
   await capture.getByLabel('Загрузить фото').setInputFiles({
     name: 'answer.png', mimeType: 'image/png', buffer: Buffer.from(filledSheet, 'base64'),
@@ -139,20 +144,20 @@ try {
   await capture.getByText('· задача ' + game.tasks[0].number, { exact: false }).waitFor();
   // Until explicit confirmation the exact final photo and key must survive leaving the scan tab,
   // reopening the page, and opening a second tab (including all IndexedDB state).
-  async function localCapture(page) {
+  async function localCaptures(page) {
     return page.evaluate(({ actorId, gameId }) => new Promise((resolve, reject) => {
       const request = indexedDB.open('olympiad-staff');
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         const db = request.result;
         const transaction = db.transaction('drafts');
-        const stored = transaction.objectStore('drafts').get(JSON.stringify([actorId, gameId]));
-        transaction.oncomplete = () => { db.close(); resolve(stored.result); };
+        const stored = transaction.objectStore('drafts').index('scope').getAll(JSON.stringify([actorId, gameId]));
+        transaction.oncomplete = () => { db.close(); resolve(stored.result.map(record => record.draft)); };
         transaction.onerror = () => { db.close(); reject(transaction.error); };
       };
     }), { actorId: 'demo-observer', gameId: game.id });
   }
-  const originalDraft = await localCapture(capture);
+  const [originalDraft] = await localCaptures(capture);
   assert.ok(originalDraft?.key);
   assert.equal(originalDraft.scan.imageBase64, filledSheet);
   assert.equal(originalDraft.scan.qrToken, first.blank.qrToken);
@@ -163,10 +168,63 @@ try {
   await capture.getByRole('img', { name: 'Снимок для отправки' }).waitFor();
   await capture.reload();
   await capture.getByRole('img', { name: 'Снимок для отправки' }).waitFor();
-  const restored = await localCapture(capture);
+  const [restored] = await localCaptures(capture);
   assert.equal(restored?.key, originalDraft.key);
   assert.equal(restored?.scan.imageBase64, originalDraft.scan.imageBase64);
   assert.equal(submissions.length, 0);
+  // A different photograph in a second tab must be durable immediately, not
+  // merely kept in that page until the first draft is consumed.
+  const secondPreview = secondCapture.waitForResponse(response => new URL(response.url()).pathname === '/api/intake/receipts/preview');
+  await secondCapture.getByLabel('Загрузить фото').setInputFiles({
+    name: 'second-answer.png', mimeType: 'image/png', buffer: Buffer.from(second.base64, 'base64'),
+  });
+  const secondPreviewResponse = await secondPreview;
+  assert.ok(secondPreviewResponse.ok(), `Second QR preview returned ${secondPreviewResponse.status()}`);
+  await secondCapture.getByRole('img', { name: 'Снимок для отправки' }).waitFor();
+  const allDrafts = await localCaptures(secondCapture);
+  assert.equal(allDrafts.length, 2);
+  const additionalDraft = allDrafts.find(item => item.scan.qrToken === second.blank.qrToken);
+  assert.ok(additionalDraft?.key && additionalDraft.key !== originalDraft.key);
+  assert.equal(additionalDraft.scan.imageBase64, second.base64);
+  assert.equal(submissions.length, 0);
+
+  // Invalidate the actual server session, let both cabinets notice, then
+  // sign in again as the same observer. Both photos and their keys must survive.
+  const previousCookie = (await observer.cookies(origin.href)).find(cookie => cookie.name === 'staff-session');
+  assert.ok(previousCookie);
+  sessions.delete(previousCookie.value);
+  for (const page of [capture, secondCapture]) {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.getByText('Открыть кабинет заново').waitFor();
+  }
+  await observer.addCookies([{ name: 'staff-session',
+    value: sessions.create({ actorId: 'demo-observer', token: 'demo-observer' }, 300), url: origin.href }]);
+  await selectGame(capture);
+  await selectGame(secondCapture);
+  for (const page of [capture, secondCapture]) {
+    await page.getByRole('img', { name: 'Снимок для отправки' }).waitFor();
+    const saved = await localCaptures(page);
+    assert.deepEqual(saved.map(item => [item.key, item.scan]).sort(), allDrafts.map(item => [item.key, item.scan]).sort());
+    const drafts = page.getByLabel('Сохранённые снимки');
+    await drafts.selectOption(originalDraft.key);
+    assert.equal(await page.getByAltText('Снимок для отправки').getAttribute('src'), originalDraft.scan.url);
+    await drafts.selectOption(additionalDraft.key);
+    assert.equal(await page.getByAltText('Снимок для отправки').getAttribute('src'), additionalDraft.scan.url);
+  }
+
+  // Discard just the second photo so the existing delivery test continues to
+  // exercise the first key (the second blank is submitted separately below).
+  secondCapture.once('dialog', dialog => dialog.accept());
+  await secondCapture.getByText('Снять заново').click();
+  await waitFor('Discard removed the wrong photograph', async () => {
+    const saved = await localCaptures(secondCapture);
+    return saved.length === 1 && saved[0].key === originalDraft.key;
+  });
+  await secondCapture.close();
+  await capture.getByText('Обновить снимки').click();
+  await capture.getByLabel('Сохранённые снимки').selectOption(originalDraft.key);
+  assert.equal(submissions.length, 0);
+  console.log('PASS Оба разных неподтверждённых снимка восстановились после истечения сессии и повторного входа');
   const unconfirmedTab = await observer.newPage();
   await selectGame(unconfirmedTab);
   assert.equal(await unconfirmedTab.getByRole('img', { name: 'Снимок для отправки' }).getAttribute('src'),

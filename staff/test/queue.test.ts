@@ -24,17 +24,17 @@ describe('outbox', () => {
     const factory = new IDBFactory();
     const store = new OutboxStore(factory);
     await store.saveDraft('olga', 'game-2', draft);
-    expect(await store.loadDraft('other', 'game-2')).toBeUndefined();
-    expect(await store.loadDraft('olga', 'another-game')).toBeUndefined();
+    expect(await store.loadDrafts('other', 'game-2')).toEqual([]);
+    expect(await store.loadDrafts('olga', 'another-game')).toEqual([]);
     const reopened = new OutboxStore(factory);
-    expect(await reopened.loadDraft('olga', 'game-2')).toEqual(draft);
+    expect(await reopened.loadDrafts('olga', 'game-2')).toEqual([draft]);
     const queue = new OperationQueue({ ...mock(), actorId: 'olga' }, reopened);
     const pending = await queue.enqueue('game-2', 'Снимок', job, true);
-    expect(await store.loadDraft('olga', 'game-2')).toBeUndefined();
+    expect(await store.loadDrafts('olga', 'game-2')).toEqual([]);
     expect(await queue.list()).toHaveLength(1);
     await store.saveDraft('olga', 'game-2', { ...draft, key: 'newer-capture' });
     expect(await store.update(pending, { ...pending, state: 'done', body: undefined })).toBe(true);
-    expect((await store.loadDraft('olga', 'game-2'))?.key).toBe('newer-capture');
+    expect((await store.loadDrafts('olga', 'game-2'))[0]?.key).toBe('newer-capture');
   });
   it('reloads by account, repeats the same command after an interruption, and stores no body on completion', async () => {
     const factory = new IDBFactory();
@@ -140,32 +140,32 @@ it('uses compare-and-swap for the original capture, preview metadata and its ato
   const actor = job.actorId, game = job.gameId;
   const replacement = { ...draft, key: 'different-key', scan: { ...draft.scan, qrToken: 'other' } };
   const results = await Promise.all([first.saveDraft(actor, game, draft), second.saveDraft(actor, game, replacement)]);
-  expect(results).toContain(true);
-  expect(results).toContain(false);
-  const saved = (await second.loadDraft(actor, game))!;
-  if (saved.key !== draft.key) {
-    expect(await first.clearDraft(actor, game, saved.key)).toBe(true);
-    expect(await second.saveDraft(actor, game, draft)).toBe(true);
-  }
+  expect(results).toEqual([true, true]);
+  expect(await second.loadDrafts(actor, game)).toEqual(expect.arrayContaining([draft, replacement]));
   expect(await first.saveDraft(actor, game, { ...draft, scan: replacement.scan }, draft.key)).toBe(false);
+  expect(await first.saveDraft(actor, game, draft)).toBe(false);
 
   expect(await first.saveDraft(actor, game, { ...draft, validationError: 'RETAKE_CONFLICT' }, draft.key)).toBe(true);
   expect(await second.saveDraft(actor, game, { ...draft, blank: { blankId: 'b', taskNumber: '1', teamId: 't' } }, draft.key)).toBe(false);
-  expect(await second.loadDraft(actor, game)).toMatchObject({ key: draft.key, scan: draft.scan, localVersion: 1, validationError: 'RETAKE_CONFLICT' });
+  expect(await second.loadDrafts(actor, game)).toEqual(expect.arrayContaining([
+    { ...draft, localVersion: 1, validationError: 'RETAKE_CONFLICT' }, replacement,
+  ]));
   await expect(second.create(job, true)).rejects.toMatchObject({ code: 'STALE_DRAFT' });
   expect(await first.saveDraft(actor, game, draft, draft.key, 1)).toBe(true);
   await expect(second.create({ ...job, body: { ...job.body, imageBase64: 'DIFFERENT' } }, true))
     .rejects.toMatchObject({ code: 'STALE_DRAFT' });
-  expect(await first.loadDraft(actor, game)).toMatchObject({ key: draft.key, scan: draft.scan });
+  expect(await first.loadDrafts(actor, game)).toEqual(expect.arrayContaining([
+    { ...draft, localVersion: 2 }, replacement,
+  ]));
   expect(await first.list(actor)).toEqual([]);
 
   const entries = await Promise.all([first.create(job, true), second.create(job, true)]);
   expect(entries[0]).toEqual(entries[1]);
-  expect(await first.loadDraft(actor, game)).toBeUndefined();
+  expect(await first.loadDrafts(actor, game)).toEqual([replacement]);
   expect(await second.saveDraft(actor, game, draft, draft.key, 2)).toBe(false);
-  expect(await first.saveDraft(actor, game, replacement)).toBe(true);
+  expect(await first.saveDraft(actor, game, replacement)).toBe(false);
   expect(await second.clearDraft(actor, game, draft.key)).toBe(false);
-  expect(await first.loadDraft(actor, game)).toEqual(replacement);
+  expect(await first.loadDrafts(actor, game)).toEqual([replacement]);
   await expect(second.create({ ...job, gameId: 'different-game' }, true))
     .rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' });
   expect(await first.list(actor)).toHaveLength(1);
@@ -183,9 +183,9 @@ it('checks the original retake selection before promoting its photo', async () =
   await expect(store.create({ ...command, body: { ...command.body, retakeId: 'r2' } }, true))
     .rejects.toMatchObject({ code: 'STALE_DRAFT' });
   await expect(store.create(job, true)).rejects.toMatchObject({ code: 'STALE_DRAFT' });
-  expect(await store.loadDraft(job.actorId, job.gameId)).toEqual(capture);
+  expect(await store.loadDrafts(job.actorId, job.gameId)).toEqual([capture]);
   expect(await store.create(command, true)).toEqual(command);
-  expect(await store.loadDraft(job.actorId, job.gameId)).toBeUndefined();
+  expect(await store.loadDrafts(job.actorId, job.gameId)).toEqual([]);
 });
 
 it('does not rewind, overwrite or resurrect an operation after another tab completes it', async () => {
@@ -211,14 +211,14 @@ it('does not rewind, overwrite or resurrect an operation after another tab compl
   await expect(first.create(job, true)).rejects.toMatchObject({ code: 'STALE_DRAFT' });
   expect(await first.update(accepted, { ...accepted, state: 'done' })).toBe(false);
   expect(await first.list(job.actorId)).toEqual([]);
-  expect(await second.loadDraft(job.actorId, job.gameId)).toEqual(newDraft);
+  expect(await second.loadDrafts(job.actorId, job.gameId)).toEqual([newDraft]);
 });
 
-it('migrates an existing version-two database without changing unconfirmed photos or outgoing commands', async () => {
+it.each([2, 3])('migrates an existing version-%s database without changing unconfirmed photos or outgoing commands', async version => {
   const factory = new IDBFactory();
   const name = 'existing-cabinet';
   const old = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = factory.open(name, 2);
+    const request = factory.open(name, version);
     request.onupgradeneeded = () => {
       const operations = request.result.createObjectStore('operations', { keyPath: 'key' });
       operations.createIndex('actor', 'actorId');
@@ -231,15 +231,25 @@ it('migrates an existing version-two database without changing unconfirmed photo
     const transaction = old.transaction(['operations', 'drafts'], 'readwrite');
     transaction.objectStore('operations').put({ ...job, key: 'pending-command' });
     transaction.objectStore('drafts').put(draft, JSON.stringify([job.actorId, job.gameId]));
+    transaction.objectStore('drafts').put({ ...draft, key: 'other', localVersion: 3, validationError: 'RETAKE_CONFLICT' },
+      JSON.stringify([job.actorId, 'other-game']));
     transaction.oncomplete = () => resolve();
     transaction.onerror = () => reject(transaction.error);
   });
   old.onversionchange = () => old.close();
   const upgraded = new OutboxStore(factory, name);
-  expect(await upgraded.loadDraft(job.actorId, job.gameId)).toEqual(draft);
-  expect(await upgraded.list(job.actorId)).toEqual([{ ...job, key: 'pending-command' }]);
+  expect(await upgraded.loadDrafts(job.actorId, job.gameId)).toEqual([draft]);
+  expect(await upgraded.loadDrafts(job.actorId, 'other-game')).toEqual([
+    { ...draft, key: 'other', localVersion: 3, validationError: 'RETAKE_CONFLICT' },
+  ]);
+  const second = { ...draft, key: 'new-photo' };
+  expect(await upgraded.saveDraft(job.actorId, job.gameId, second)).toBe(true);
+  expect(await upgraded.loadDrafts(job.actorId, job.gameId)).toEqual(expect.arrayContaining([draft, second]));
+  await upgraded.create(job, true);
+  expect(await upgraded.loadDrafts(job.actorId, job.gameId)).toEqual([second]);
+  expect(await upgraded.list(job.actorId)).toEqual(expect.arrayContaining([{ ...job, key: 'pending-command' }, job]));
   await expect(new Promise((resolve, reject) => {
-    const request = factory.open(name, 2);
+    const request = factory.open(name, version);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   })).rejects.toMatchObject({ name: 'VersionError' });

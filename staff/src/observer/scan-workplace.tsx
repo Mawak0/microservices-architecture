@@ -114,7 +114,7 @@ export function ScanWorkplace(ctx: Workstation) {
         { service: 'intake', key: draft.key,
           path: request ? '/receipts/' + encodeURIComponent(request.receiptId) + '/retakes' : '/receipts',
           body: request ? { ...upload, retakeId: request.id, checkId: request.checkId } : { ...upload, gameId: game.id } }, true);
-      capture.forget(draft.key);
+      await capture.forget(draft.key);
       if (active.current) pickRetake(undefined);
       if (online) void queue.flush().catch(error => { if (active.current) setProblem(message(error)); });
     } catch (error) {
@@ -142,6 +142,22 @@ export function ScanWorkplace(ctx: Workstation) {
   const blank = draft?.blank;
   return <section className="panel stack">
     <h2>Сканирование бланков</h2>
+    <div className="row">
+      {capture.saved.length > 0 && <label>Сохранённые снимки<select value={unsaved ? '' : draft?.key ?? ''}
+        disabled={busy || restoring || storageError || unsaved} onChange={e => {
+          capture.select(e.target.value);
+          pickRetake(undefined);
+          setProblem('');
+        }}>
+        <option value="">Новый снимок</option>
+        {capture.saved.map((item, index) => {
+          const binding = item.blank ?? item.retake;
+          const team = binding && (game.teams.find(t => t.id === binding.teamId)?.name ?? binding.teamId);
+          return <option key={item.key} value={item.key}>Снимок {index + 1}{binding && ' · ' + team + ', № ' + binding.taskNumber}</option>;
+        })}
+      </select></label>}
+      <button className="quiet" disabled={busy || restoring || unsaved} onClick={() => void capture.reload()}>Обновить снимки</button>
+    </div>
     <div className="row">
       {devices.length > 1 && <label>Камера<select value={device} onChange={e => setDevice(e.target.value)}>
         <option value="">По умолчанию</option>
@@ -182,9 +198,7 @@ export function ScanWorkplace(ctx: Workstation) {
     {problem && <p role="alert">{problem}</p>}
     {draft && <div className="stack">
       {unsaved ? <div className="stack">
-        <p role="alert">{capture.conflictingDraft
-          ? 'В другой вкладке уже есть сохранённый снимок. Завершите работу с ним и повторите сохранение этого снимка.'
-          : 'Снимок пока не сохранён на устройстве. Не закрывайте страницу; повторите сохранение.'}</p>
+        <p role="alert">Снимок пока не сохранён на устройстве. Не закрывайте страницу; повторите сохранение.</p>
         <button className="quiet" disabled={busy} onClick={() => void retrySave()}>Повторить сохранение снимка</button>
       </div> : <p role="status">Снимок сохранён на устройстве до подтверждения отправки.</p>}
       <img className="scanner-preview" src={draft.scan.url} alt="Снимок для отправки"/>

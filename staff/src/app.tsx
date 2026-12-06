@@ -147,7 +147,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
 
   async function logout() {
     if (captureUnsafe) return;
-    if (dirty && !window.confirm('У вас открыт несохранённый снимок. Выйти?')) return;
+    if (dirty && !window.confirm('Есть неподтверждённые снимки. Выйти?')) return;
     try {
       const result = await fetch('/auth/logout', { method: 'POST' });
       if (!result.ok) throw new Error();
@@ -178,10 +178,11 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
       </nav>
       <main className="content">
         {failure && <p role="alert">{failure}</p>}
-        {sessionExpired ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
+        {sessionExpired && captureUnsafe && <p role="alert">Сеанс изменился. Сначала завершите сохранение снимка на устройстве.</p>}
+        {sessionExpired && !captureUnsafe ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
           : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
               game={game} api={gameApi} queue={queue} drafts={store} jobs={gameJobs}
-              online={online} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe}/>
+              online={online && !sessionExpired} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe}/>
             : active ? <section className="panel stack">
                 <h1>{active.title}</h1>
                 <p>{games.length > 0 ? 'Выберите игру в верхней панели.' : 'Нет доступных игр.'}</p>
