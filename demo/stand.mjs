@@ -5,6 +5,7 @@ import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {EventStore,stateWriter} from './persistence.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const require=createRequire(join(root,'demo/package.json'));
 const QRCode=require('qrcode');
@@ -16,8 +17,9 @@ const data=join(root,'.demo-data'); await mkdir(data,{recursive:true});
 if(!process.env.PGHOST||!process.env.PGDATABASE||!process.env.PGUSER) throw Error('Configure PGHOST, PGDATABASE and PGUSER for the demonstration database');
 const {Pool}=require('pg'); const database=new Pool();
 await database.query('CREATE TABLE IF NOT EXISTS demo_state(id INTEGER PRIMARY KEY CHECK(id=1),document JSONB NOT NULL)');
-let state=(await database.query('SELECT document FROM demo_state WHERE id=1')).rows[0]?.document||{games:[],events:[],requests:[]};
-let saving=Promise.resolve(); const save=()=>{const json=JSON.stringify(state);saving=saving.then(()=>database.query('INSERT INTO demo_state VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET document=EXCLUDED.document',[json]));return saving;};
+const events=new EventStore(database); await events.initialize();
+let state=(await database.query('SELECT document FROM demo_state WHERE id=1')).rows[0]?.document||{games:[],requests:[]};
+const persist=stateWriter(database),save=()=>persist(state);
 const children=[];let stopping=false;
 const send=(r,s,b)=>{r.writeHead(s,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});r.end(JSON.stringify(b));};
 const roles={'demo-admin':['admin'],'demo-observer':['observer'],'demo-checker':['checker'],'demo-checker-2':['checker'],'demo-organizer':['organizer'],'demo-system':['integration']};
@@ -47,12 +49,13 @@ async function route(req,res){
  if(p.startsWith('/material-templates/'))return send(res,200,{key:decodeURIComponent(p.slice(20)),format:'declarative-v1',answerSheet:[{kind:'field',field:'heading'},{kind:'field',field:'taskNumber'},{kind:'field',field:'blankNumber'},{kind:'field',field:'modifierLabel'},{kind:'qr'},{kind:'answer-area'}],taskSheet:[{kind:'field',field:'taskNumber'},{kind:'field',field:'statement'}]});
  if(p.startsWith('/receipts/')){const r=await call('intake',p);res.writeHead(r.status,{'content-type':r.type});return res.end(r.bytes);}
  if(p==='/events'){
-  if(!state.events.some(e=>e.eventId===b.eventId)){state.events.unshift(b);await save();}
+  if(req.method!=='POST'||typeof b?.eventId!=='string'||!b.eventId.trim())return send(res,422,{code:'VALIDATION_ERROR'});
+  if(!await events.record(b))return send(res,409,{code:'EVENT_ID_REUSED'});
   return send(res,202,{accepted:true});
  }
  if(p==='/demo/state'){
   const health=await Promise.all(Object.keys(ports).map(async s=>{try{return {service:s,port:ports[s],healthy:(await call(s,'/health')).status===200};}catch{return {service:s,port:ports[s],healthy:false};}}));
-  return send(res,200,{...state,health});
+  return send(res,200,{...state,events:await events.list(),health});
  }
  if(p==='/demo/game'&&req.method==='POST'){
   if(!['bonuses','domino','tic-tac-toe'].includes(b.system))return send(res,422,{message:'Выберите игру'});
