@@ -33,8 +33,8 @@ public sealed class PrintCheckpointTests
         await transactions.ExecuteAsync(async (s, ct) =>
         {
             var job = (await s.PrintJobs.FindAsync("job", ct))!; job.TryStart("renderer", now, TimeSpan.FromMinutes(1));
-            if (failed) job.Fail("renderer", new("PDF_RENDER_FAILED", "Invalid template"));
-            else job.Complete("renderer", "/print-jobs/job/artifact");
+            if (failed) job.Fail("renderer", now, new("PDF_RENDER_FAILED", "Invalid template"));
+            else job.Complete("renderer", now, "/print-jobs/job/artifact");
             await s.PrintJobs.SaveAsync(job, ct); return true;
         }, default);
         await probe.PollAsync(default);
