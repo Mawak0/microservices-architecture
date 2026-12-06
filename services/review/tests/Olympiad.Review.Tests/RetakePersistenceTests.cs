@@ -39,13 +39,36 @@ public sealed class RetakePersistenceTests
             var result = await cancel.Execute(identity, check.Id, "ticket", "reason", default);
             Assert.Equal("pending", result.Value.Status);
             Assert.Null(result.Value.Lease);
-            Assert.Equal(result, await cancel.Execute(identity, check.Id, "ticket", "reason", default));
+            var replay = await cancel.Execute(identity, check.Id, "ticket", "reason", default);
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(result), System.Text.Json.JsonSerializer.Serialize(replay));
         }
         else Assert.Equal("RETAKE_ALREADY_STORED", (await Assert.ThrowsAsync<DomainFailure>(() =>
             cancel.Execute(identity, check.Id, "ticket", "reason", default))).Code);
         var current = (await tx.Run<CheckSnapshot>(null, s => new(s.Check(check.Id).Snapshot()), default)).Value;
         Assert.Equal(accepted, current.Retake is null);
     }
+    [Fact]
+    public async Task AdminCorrectionRequiresCurrentRevisionAndPhotoVersion()
+    {
+        var tx = new NpgsqlTransactions(Database());
+        var check = DomainTests.Check();
+        check.Claim("checker", "first", DomainTests.Now, TimeSpan.FromMinutes(1), false);
+        check.Record(Verdict.Incorrect, "checker", "first", DomainTests.Now);
+        check.RequestRetake("ticket", "admin", null, DomainTests.Now, OpenGame(), true, check.Revision, 1);
+        check.ApproveRetake("ticket", "admin", "ok");
+        check.ApplyRetake("ticket", check.Receipt.Id, check.Receipt.BlankId, check.Receipt.GameId, 2);
+        check.Claim("checker", "second", DomainTests.Now, TimeSpan.FromMinutes(1), false);
+        check.Record(Verdict.Incorrect, "checker", "second", DomainTests.Now);
+        await tx.Run<int>(null, s => { s.Checks.Save(check); return new(0); }, default);
+        var correct = new CorrectVerdict(tx, new Clock());
+        Assert.Equal("IMAGE_VERSION_CONFLICT", (await Assert.ThrowsAsync<DomainFailure>(() =>
+            correct.Execute(Identity("old-image"), check.Id, Verdict.Correct, "reason", default, check.Revision, 1))).Code);
+        Assert.Equal("REVISION_CONFLICT", (await Assert.ThrowsAsync<DomainFailure>(() =>
+            correct.Execute(Identity("old-revision"), check.Id, Verdict.Correct, "reason", default, check.Revision-1, 2))).Code);
+        Assert.Equal("correct", (await correct.Execute(Identity("valid"), check.Id, Verdict.Correct,
+            "reason", default, check.Revision, 2)).Value.Verdict);
+    }
+
     private sealed class Cancellation(bool accepted) : IRetakeCancellationGateway
     {
         public Task<RetakeCancellationAck> Cancel(RetakeCancellationRequest request, CancellationToken ct) =>

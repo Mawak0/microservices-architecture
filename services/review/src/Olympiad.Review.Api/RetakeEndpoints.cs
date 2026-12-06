@@ -19,7 +19,7 @@ internal static class RetakeEndpoints
         {
             var body = await Transport.Body<RetakeRequest>(c);
             return Transport.Reply(await handler.Request(await Transport.Identity(c), id,
-                c.Request.Headers["Assignment-Token"].FirstOrDefault(), Transport.MayReleaseOtherOwner(c), body.Revision,
+                c.Request.Headers["Assignment-Token"].FirstOrDefault(), Transport.MayReleaseOtherOwner(c), body.Revision, body.ImageVersion,
                 c.RequestAborted));
         }).WithMetadata(new Roles("checker"));
 
@@ -61,6 +61,6 @@ internal static class RetakeEndpoints
         }).WithMetadata(new Roles("integration"));
     }
     private sealed record SelfCorrection { public required int Revision { get; init; } public required string Verdict { get; init; } }
-    private sealed record RetakeRequest { public required int Revision { get; init; } }
+    private sealed record RetakeRequest { public required int Revision { get; init; } public int? ImageVersion { get; init; } }
     private sealed record Approval { public required string Reason { get; init; } }
 }
