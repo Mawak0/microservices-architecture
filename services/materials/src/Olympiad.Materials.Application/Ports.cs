@@ -16,6 +16,8 @@ public interface IPdfRenderer { Task<byte[]> RenderAsync(PrintSnapshot snapshot,
 public sealed record PrintArtifact(string Key, string ContentType, long Size, string Sha256);
 public interface IPrintArtifactStorage
 {
+    /// <exception cref="ArgumentException">The payload violates permanent storage validation constraints.</exception>
+    /// <exception cref="DependencyUnavailableException">Storage could not confirm persistence; retry later.</exception>
     Task<PrintArtifact> SaveAsync(string jobId, string workerToken, byte[] bytes, CancellationToken cancellationToken);
     Task<byte[]> ReadAsync(PrintArtifact artifact, CancellationToken cancellationToken);
 }
