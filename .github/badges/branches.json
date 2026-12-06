@@ -2,71 +2,71 @@
   "feature/durable-sagas": {
     "branch": "feature/durable-sagas",
     "covered": 3019,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
     "sha": "ed4d4d52f456ba1a10a946db0366d6342c6563a4",
     "status": "ok",
     "total": 3176
   },
   "feature/integrated-storage-stand": {
     "branch": "feature/integrated-storage-stand",
-    "covered": 3054,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
+    "covered": 3047,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
     "sha": "8e4790e8a8cbd4b8666149148af5c35cce86e74e",
     "status": "ok",
     "total": 3217
   },
   "feature/postgres-storage": {
     "branch": "feature/postgres-storage",
-    "covered": 2383,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
+    "covered": 2386,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
     "sha": "061b4373e198810ea599f7793f31ed0078b1c295",
     "status": "ok",
     "total": 2514
   },
   "feature/s3-storage": {
     "branch": "feature/s3-storage",
-    "covered": 2509,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
-    "sha": "dda665b495c6b77c7b144d6bd28865cda296384c",
+    "covered": 2523,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
+    "sha": "18edc9357f7fd2b75061823cdf647ffe311a24c2",
     "status": "ok",
-    "total": 2654
+    "total": 2663
   },
   "feature/staff-api-cache": {
     "branch": "feature/staff-api-cache",
     "covered": 3326,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
     "sha": "c22a51ff85ccc9b3e7218fa16618cd0e986bf2dc",
     "status": "ok",
     "total": 3496
   },
   "feature/staff-cabinet": {
     "branch": "feature/staff-cabinet",
-    "covered": 3746,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
+    "covered": 3742,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
     "sha": "543dacb43d3769acb76e8584ed2a27adb0c5a285",
     "status": "ok",
     "total": 3954
   },
   "feature/staff-observer": {
     "branch": "feature/staff-observer",
-    "covered": 3770,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
+    "covered": 3768,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
     "sha": "90f3bf0758d501b252d8e8b486fbe30016f3fc63",
     "status": "ok",
     "total": 3976
   },
   "feature/staff-retakes": {
     "branch": "feature/staff-retakes",
-    "covered": 3746,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
+    "covered": 3747,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
     "sha": "b038e6c8af6dce1a2de9005b0d76e5224a54e04c",
     "status": "ok",
     "total": 3954
   },
   "feature/staff-reviewer": {
     "branch": "feature/staff-reviewer",
-    "covered": 4042,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
+    "covered": 4044,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
     "sha": "56aff949aedc60f654a9fe276bc4467a86e00aca",
     "status": "ok",
     "total": 4243
@@ -74,8 +74,8 @@
   "main": {
     "branch": "main",
     "covered": 2463,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47673839621",
-    "sha": "df0cb0edaf6f7faf0eeee0253506b1890cc6018f",
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47675960204",
+    "sha": "b8ebb0d1e2993d067e0430453f8ce3011b8821ee",
     "status": "ok",
     "total": 2593
   }
