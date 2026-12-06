@@ -21,11 +21,11 @@ public sealed record CheckView(string Id, string ReceiptId, string BlankId, stri
         c.OriginalVerdict?.Wire(), c.Verdict?.Wire(), c.Revision,
         c.History.Select(h => new HistoryView(h.Verdict.Wire(), h.ActorId, h.RecordedAt, h.Reason)).ToArray());
 }
-public sealed record AppealView(string Id, string CheckId, string Status, string? Outcome, CheckView Check)
+public sealed record AppealView(string Id, string CheckId, string Status, string? Outcome, CheckView Check, string? Reason = null)
 {
     public static AppealView From(Appeal appeal, AnswerCheck check) => new(appeal.Id, appeal.CheckId,
         appeal.Resolved ? "resolved" : check.Stage == CheckStage.AppealChecking ? "checking" : "pending",
-        appeal.Outcome, CheckView.From(check));
+        appeal.Outcome, CheckView.From(check), appeal.Snapshot().Reason);
 }
 public sealed record QuotaView(string GameId, int Limit, int Used, int Remaining)
 {
