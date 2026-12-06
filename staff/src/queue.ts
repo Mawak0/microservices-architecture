@@ -14,10 +14,16 @@ export interface Job extends Command {
 }
 export interface JobStore {
   list(actorId: string): Promise<Job[]>;
+  create(job: Job): Promise<Job>;
   put(job: Job): Promise<unknown>;
   delete(key: string): Promise<unknown>;
 }
 interface RemoteStatus { status: string; resourceId?: string; code?: string; lastError?: string }
+/** All terminal actions on the same assignment compete for one local lease. */
+export const assignmentAction = (job: Command) => job.service === 'review' && !!job.token &&
+  /^\/(?:checks\/[^/]+\/(?:verdict|retakes|release)|appeals\/[^/]+\/(?:resolve|release))$/.test(job.path);
+export const pendingAssignment = (job: Job, token?: string) =>
+  !!token && job.token === token && assignmentAction(job) && pending(job.state);
 const pending = (state: JobState) => state === 'queued' || state === 'accepted';
 type Lock = (name: string, run: () => Promise<void>) => Promise<unknown>;
 
@@ -36,9 +42,9 @@ export class OperationQueue {
       ...command, key: command.key ?? crypto.randomUUID(), createdAt: Date.now(),
       gameId, label, actorId: this.api.actorId, state: 'queued',
     };
-    await this.store.put(job);
+    const stored = await this.store.create(job);
     this.notify();
-    return job;
+    return stored;
   }
 
   list() { return this.store.list(this.api.actorId); }
@@ -86,7 +92,7 @@ export async function advance(job: Job, api: Pick<StaffApi, 'read' | 'submit'>):
     return complete(job, data?.id);
   } catch (error) {
     if (!(error instanceof ApiError)) return job;
-    if ([401, 408, 429].includes(error.status) || error.status >= 500) return job;
+    if ([401, 408, 429].includes(error.status) || error.status >= 500 || error.code === 'SESSION_CHANGED') return job;
     if (job.operation && error.status === 404) return { ...job, operation: undefined, state: 'queued' };
     if (error.code === 'SESSION_CHANGED') return job;
     return { ...job, state: 'conflict', error: error.code };

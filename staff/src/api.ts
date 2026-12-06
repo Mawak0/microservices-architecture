@@ -35,9 +35,17 @@ export function pendingOperation(response: Response) {
 export type Requester = typeof fetch;
 export class StaffApi {
   constructor(readonly actorId: string, private readonly send: Requester = (input, options) => fetch(input, options),
-    private readonly gameId?: string) {}
+    private readonly gameId?: string, private readonly onSessionExpired?: () => void,
+    private readonly session = { expired: false }) {}
 
-  forGame(gameId: string) { return new StaffApi(this.actorId, this.send, gameId); }
+  invalidateSession() {
+    if (!this.session.expired) {
+      this.session.expired = true;
+      this.onSessionExpired?.();
+    }
+  }
+
+  forGame(gameId: string) { return new StaffApi(this.actorId, this.send, gameId, this.onSessionExpired, this.session); }
 
   read<T>(service: Service, path: string, signal?: AbortSignal) {
     return this.request(service, path, { signal }).then(json<T>);
@@ -73,11 +81,15 @@ export class StaffApi {
     return response.blob();
   }
 
-  private request(service: Service, path: string, init: RequestInit, gameId = this.gameId) {
+  private async request(service: Service, path: string, init: RequestInit, gameId = this.gameId) {
+    if (this.session.expired) throw new ApiError(401, "SESSION_CHANGED");
     const headers = new Headers(init.headers);
     headers.set('X-Staff-Actor', this.actorId);
     if (gameId) headers.set('X-Staff-Game', gameId);
-    return this.send('/api/' + service + path, { ...init, headers });
+    const response = await this.send('/api/' + service + path, { ...init, headers });
+    if (response.status === 401 || (response.status === 409 &&
+        (await response.clone().json().catch(() => undefined))?.code === 'SESSION_CHANGED')) this.invalidateSession();
+    return response;
   }
 }
 
