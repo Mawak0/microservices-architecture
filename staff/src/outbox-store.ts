@@ -1,4 +1,5 @@
-import type { Job, JobStore } from './queue';
+import { ApiError } from './api';
+import { assignmentAction, pendingAssignment, type Job, type JobStore } from './queue';
 
 export class OutboxStore implements JobStore {
   private readonly opened: Promise<IDBDatabase>;
@@ -17,6 +18,40 @@ export class OutboxStore implements JobStore {
 
   list(actorId: string): Promise<Job[]> {
     return this.run('readonly', store => store.index('actor').getAll(actorId));
+  }
+
+  async create(job: Job): Promise<Job> {
+    const database = await this.opened;
+    return new Promise((resolve, reject) => {
+      const tx = database.transaction('operations', 'readwrite', { durability: 'strict' });
+      const store = tx.objectStore('operations');
+      let result = job;
+      let failure: unknown;
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(failure ?? tx.error);
+      tx.onerror = () => reject(failure ?? tx.error);
+      const existing = store.get(job.key);
+      existing.onsuccess = () => {
+        const prior = existing.result as Job | undefined;
+        if (prior) {
+          if (prior.actorId !== job.actorId || prior.gameId !== job.gameId ||
+            prior.service !== job.service || prior.path !== job.path ||
+            (prior.method ?? 'POST') !== (job.method ?? 'POST') ||
+            prior.state !== 'done' && (prior.token !== job.token || JSON.stringify(prior.body) !== JSON.stringify(job.body))) {
+            failure = new ApiError(409, 'IDEMPOTENCY_KEY_REUSED'); tx.abort(); return;
+          }
+          result = prior; return;
+        }
+        if (!assignmentAction(job)) { store.add(job); return; }
+        const candidates = store.index('actor').getAll(job.actorId);
+        candidates.onsuccess = () => {
+          if ((candidates.result as Job[]).some(other => pendingAssignment(other, job.token))) {
+            failure = new ApiError(409, 'ASSIGNMENT_ACTION_PENDING'); tx.abort(); return;
+          }
+          store.add(job);
+        };
+      };
+    });
   }
 
   put(job: Job): Promise<IDBValidKey> {

@@ -21,6 +21,45 @@ namespace Olympiad.Intake.Tests;
 /// <summary>Exercises the real HTTP pipeline, use cases, QR reader and PostgreSQL in one instrumented process.</summary>
 public sealed class ApiTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancellationAndReplacementHaveOneDurableWinner(bool cancelFirst)
+    {
+        await using var app = new ApiFixture(production: true);
+        using var client = app.CreateClient();
+        using var opened = await app.Send(client, HttpMethod.Put, "/intake-sessions/game", new { admissionVersion = 1 });
+        using var accepted = await app.Send(client, HttpMethod.Post, "/receipts", app.Blank(), "observer");
+        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        app.Backend.RetakeReceipt = id;
+        app.Backend.RetakeApproved = true;
+        var scanned = JsonSerializer.SerializeToElement(app.Blank(pixels: 310));
+        var upload = new { checkId = "check", retakeId = "request", qrToken = "registered",
+            imageBase64 = scanned.GetProperty("imageBase64").GetString(), imageMediaType = "image/png", legibilityConfirmed = true };
+        var request = new { retakeId = "request", receiptId = id, gameId = "game", blankId = "blank", imageVersion = 1 };
+        Task<HttpResponseMessage> Cancel() => app.Send(client, HttpMethod.Post, "/integrations/retake-cancellations", request, "integration");
+        Task<HttpResponseMessage> Upload() => app.Send(client, HttpMethod.Post, $"/receipts/{id}/retakes", upload, "observer");
+        await Error(await app.Send(client, HttpMethod.Post, "/integrations/retake-cancellations", request, "observer"), 403, "FORBIDDEN");
+        if (cancelFirst)
+        {
+            using var cancelled = await Cancel();
+            Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
+            Assert.True((await cancelled.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cancelled").GetBoolean());
+            await Error(await Upload(), 409, "RETAKE_CONFLICT");
+        }
+        else
+        {
+            using var uploaded = await Upload();
+            Assert.Equal(HttpStatusCode.OK, uploaded.StatusCode);
+        }
+        using var replay = await Cancel();
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(cancelFirst, (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cancelled").GetBoolean());
+        using var replacement = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image/versions/2", token: "checker");
+        Assert.Equal(cancelFirst ? HttpStatusCode.NotFound : HttpStatusCode.OK, replacement.StatusCode);
+    }
+
     [Fact]
     public async Task ProductionCompositionStoresPrivateImageAndWaitsForMatchingCheckingAcknowledgement()
     {

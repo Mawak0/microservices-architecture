@@ -8,6 +8,7 @@ import { can, type Actor, type Directory, type Game } from './types';
 export interface Workstation {
   actor: Actor;
   game: Game;
+  games?: Game[];
   api: StaffApi;
   queue: OperationQueue;
   jobs: Job[];
@@ -61,7 +62,8 @@ const labels: Record<Job['state'], string> = {
 
 function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const { actor, directory } = session;
-  const api = useMemo(() => new StaffApi(actor.id), [actor.id]);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const api = useMemo(() => new StaffApi(actor.id, undefined, undefined, () => setSessionExpired(true)), [actor.id]);
   const queue = useMemo(() => new OperationQueue(api, new OutboxStore()), [api]);
   const [gameId, choose] = useState(() => sessionStorage.getItem('staff-game:' + actor.id) ?? '');
   const [section, open] = useState('');
@@ -69,7 +71,6 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const [dirty, setDirty] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [failure, setFailure] = useState<string>();
-  const [sessionExpired, setSessionExpired] = useState(false);
 
   const visible = areas.filter(area => can(actor, area.role));
   const active = visible.find(area => area.id === section) ?? visible[0];
@@ -88,33 +89,38 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
       }
     }
     function tick() {
-      if (navigator.onLine) void queue.flush().catch(() => setFailure('Очередь не удалось сохранить.'));
+      if (navigator.onLine && !sessionExpired) void queue.flush().catch(() => setFailure('Очередь не удалось сохранить.'));
       void update();
     }
     function connected() { setOnline(navigator.onLine); tick(); }
+    let checkingSession = false;
     async function checkSession() {
+      if (checkingSession || sessionExpired || !navigator.onLine) return;
+      checkingSession = true;
       try {
         const latest = await getSession();
-        if (!closed && (latest.id !== actor.id || latest.roles.join() !== actor.roles.join())) setSessionExpired(true);
+        if (!closed && (latest.id !== actor.id || [...latest.roles].sort().join() !== [...actor.roles].sort().join())) api.invalidateSession();
       } catch (error) {
-        if (!closed && error instanceof ApiError && error.status === 401) setSessionExpired(true);
-      }
+        if (!closed && error instanceof ApiError && error.status === 401) api.invalidateSession();
+      } finally { checkingSession = false; }
     }
     queue.changed.addEventListener('change', update);
     window.addEventListener('online', connected);
     window.addEventListener('offline', connected);
     window.addEventListener('focus', checkSession);
     const interval = window.setInterval(tick, 2000);
+    const sessionTimer = window.setInterval(checkSession, 30_000);
     tick();
     return () => {
       closed = true;
       clearInterval(interval);
+      clearInterval(sessionTimer);
       queue.changed.removeEventListener('change', update);
       window.removeEventListener('online', connected);
       window.removeEventListener('offline', connected);
       window.removeEventListener('focus', checkSession);
     };
-  }, [actor, queue]);
+  }, [actor, api, queue, sessionExpired]);
 
   function changeGame(id: string) {
     const pending = jobs.some(job => job.gameId === gameId && ['queued', 'accepted'].includes(job.state));
@@ -158,7 +164,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
         {failure && <p role="alert">{failure}</p>}
         {sessionExpired ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
           : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
-              game={game} api={gameApi} queue={queue} jobs={jobs.filter(job => job.gameId === game.id)}
+              game={game} games={games} api={gameApi} queue={queue} jobs={jobs.filter(job => job.gameId === game.id)}
               online={online} setDirty={setDirty}/>
             : <h1>{game ? 'Рабочие места' : 'Выберите игру'}</h1>}
         <details className="outbox">

@@ -12,10 +12,11 @@ public sealed class ArtifactQueueTests
         var store = new MemoryTransactions(); var clock = new StubDependencies(); var artifacts = new MemoryArtifacts { Unavailable=true };
         await Add(store);
         var processor = new ProcessPrintJobs(store, new Renderer(), clock, artifacts);
-        await Assert.ThrowsAsync<DependencyUnavailableException>(() => processor.ExecuteNextAsync(default));
+        Assert.True(await processor.ExecuteNextAsync(default));
+        Assert.False(await processor.ExecuteNextAsync(default));
         Assert.Null(await store.ExecuteAsync((tx, ct) => tx.PrintJobs.FindArtifactAsync("job", ct), default));
         Assert.Empty(await store.ExecuteAsync((tx, ct) => tx.Outbox.GetPendingAsync(100, ct), default));
-        artifacts.Unavailable=false; clock.Now=clock.Now.AddMinutes(11);
+        artifacts.Unavailable=false; clock.Now=clock.Now.AddSeconds(1);
         Assert.True(await processor.ExecuteNextAsync(default));
         var queries = new MaterialQueries(store, new NoTokens(), artifacts);
         Assert.Equal(new byte[] { 5 }, await queries.ArtifactAsync(Sample.Admin().Actor, "job", default));

@@ -2078,6 +2078,73 @@
           }
         }
       }
+    },
+    "/checks/{id}/retakes/{requestId}/cancel": {
+      "post": {
+        "operationId": "cancelRetake",
+        "x-roles": [
+          "admin"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Актуальный результат"
+          },
+          "401": {
+            "description": "Требуется вход"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "404": {
+            "description": "Объект недоступен"
+          },
+          "409": {
+            "description": "Конфликт состояния"
+          },
+          "503": {
+            "description": "Владелец игры или другая зависимость недоступны"
+          },
+          "422": {
+            "description": "Неверные параметры"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2181,7 +2248,9 @@
         "additionalProperties": false,
         "required": [
           "verdict",
-          "reason"
+          "reason",
+          "revision",
+          "imageVersion"
         ],
         "properties": {
           "verdict": {
@@ -2195,11 +2264,12 @@
             "minLength": 1
           },
           "revision": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": "integer",
             "minimum": 0
+          },
+          "imageVersion": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       },

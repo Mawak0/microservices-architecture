@@ -778,6 +778,88 @@
           }
         }
       }
+    },
+    "/integrations/retake-cancellations": {
+      "post": {
+        "operationId": "cancelRetakeUpload",
+        "x-roles": [
+          "integration"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "retakeId",
+                  "receiptId",
+                  "gameId",
+                  "blankId",
+                  "imageVersion"
+                ],
+                "properties": {
+                  "retakeId": {
+                    "type": "string"
+                  },
+                  "receiptId": {
+                    "type": "string"
+                  },
+                  "gameId": {
+                    "type": "string"
+                  },
+                  "blankId": {
+                    "type": "string"
+                  },
+                  "imageVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Сохранённое решение об отмене",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "retakeId",
+                    "receiptId",
+                    "imageVersion",
+                    "cancelled"
+                  ],
+                  "properties": {
+                    "retakeId": {
+                      "type": "string"
+                    },
+                    "receiptId": {
+                      "type": "string"
+                    },
+                    "imageVersion": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "cancelled": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Конфликт идентификатора или версии"
+          },
+          "default": {
+            "description": "Ошибка"
+          }
+        }
+      }
     }
   },
   "components": {

@@ -19,7 +19,7 @@ public sealed class RecordVerdict(ITransactions transactions, IClock clock)
 public sealed class CorrectVerdict(ITransactions transactions, IClock clock)
 {
     public async Task<Outcome<CheckView>> Execute(CommandIdentity identity, string id,
-        Verdict verdict, string reason, CancellationToken cancellationToken, int? expectedRevision = null)
+        Verdict verdict, string reason, CancellationToken cancellationToken, int expectedRevision, int expectedImageVersion)
     {
         var replay = await transactions.Replay<CheckView>(identity, cancellationToken);
         if (replay is not null) return replay;
@@ -28,7 +28,8 @@ public sealed class CorrectVerdict(ITransactions transactions, IClock clock)
         {
             var check = s.Check(id);
             RetakeActions.RequireMutable(s, check.Receipt.GameId);
-            if (expectedRevision is { } revision) check.RequireRevision(revision);
+            check.RequireRevision(expectedRevision);
+            check.RequireImageVersion(expectedImageVersion);
             check.Correct(verdict, identity.ActorId, now, reason);
             s.Checks.Save(check); OutgoingEvents.Verdict(s.Events, check, "VerdictCorrected", now);
             return new Outcome<CheckView>(CheckView.From(check));

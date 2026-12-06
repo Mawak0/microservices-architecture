@@ -14,6 +14,8 @@ public sealed record UploadRetake(string CheckId, string RetakeId, string QrToke
 
 public interface IReceiptImageVersions
 {
+    Task<bool> DecideRetakeAsync(string retakeId, string receiptId, int baseVersion, bool cancel, CancellationToken ct);
+    Task<bool> IsCancelledAsync(string retakeId, CancellationToken ct);
     Task<int> LatestAsync(string receiptId, CancellationToken ct);
     Task<ImageReference?> FindAsync(string receiptId, int version, CancellationToken ct);
     Task AddAsync(StoredRetake retake, string actor, DateTimeOffset uploadedAt, ReadOnlyMemory<byte> image,
@@ -59,6 +61,8 @@ public sealed class RetakeUpload(IIntakeUnitOfWork store, IRetakeAuthorization a
             if (saved?.ImageVersion is { } replay) return Reply(receipt, command.RetakeId, replay);
             if (await s.Images.LatestAsync(receiptId, token) != ticket.ImageVersion)
                 throw new IntakeException(IntakeError.RetakeConflict, "This retake has already received a replacement.");
+            if (!await s.Images.DecideRetakeAsync(ticket.Id, receipt.Id, ticket.ImageVersion, false, token))
+                throw new IntakeException(IntakeError.RetakeConflict, "This retake was cancelled.");
             var result = Reply(receipt, command.RetakeId, ticket.ImageVersion + 1);
             await s.Images.AddAsync(result, actorId, now, command.Image, command.MediaType, token);
             await s.Operations.SaveAsync(operation, new(receipt.Id, ImageVersion: result.ImageVersion), token);
