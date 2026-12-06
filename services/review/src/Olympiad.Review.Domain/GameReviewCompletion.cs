@@ -19,7 +19,9 @@ public sealed class GameReviewCompletion
     {
         Synchronize(currentVersion);
         if (version > currentVersion) throw new DomainFailure("ADMISSION_VERSION_MISMATCH");
-        if (version != currentVersion) return;
+        // The profile is obtained before entering the transaction. Another request
+        // may already have synchronized the completion to a newer admission.
+        if (version != currentVersion || version != state.AdmissionVersion) return;
         foreach (var receipt in receipts) Required.Text(receipt);
         if (receipts.Count != receipts.Distinct().Count())
             throw new DomainFailure("VALIDATION_ERROR", FailureKind.Validation);

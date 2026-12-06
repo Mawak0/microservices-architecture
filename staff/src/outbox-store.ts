@@ -1,5 +1,10 @@
 import { ApiError } from './api';
-import { assignmentAction, pendingAssignment, type Job, type JobStore } from './queue';
+import { assignmentAction, canRetryPhoto, pendingAssignment, type Job, type JobStore } from './queue';
+
+const sameRecord = (current?: Job, previous?: Job) => !!current && !!previous &&
+  current.actorId === previous.actorId && current.gameId === previous.gameId &&
+  current.key === previous.key && (current.localVersion ?? 0) === (previous.localVersion ?? 0);
+const pending = (job: Job) => job.state === 'queued' || job.state === 'accepted';
 
 export class OutboxStore implements JobStore {
   private readonly opened: Promise<IDBDatabase>;
@@ -54,12 +59,49 @@ export class OutboxStore implements JobStore {
     });
   }
 
-  put(job: Job): Promise<IDBValidKey> {
-    return this.run('readwrite', store => store.put(job));
+  update(previous: Job, job: Job): Promise<boolean> {
+    return this.change(previous, (store, current) => {
+      if (!sameRecord(previous, job) || !pending(current)) return false;
+      store.put({ ...job, localVersion: (previous.localVersion ?? 0) + 1 });
+      return true;
+    });
   }
 
-  delete(key: string): Promise<undefined> {
-    return this.run('readwrite', store => store.delete(key));
+  delete(job: Job): Promise<boolean> {
+    return this.change(job, (store, current) => {
+      if (pending(current)) return false;
+      store.delete(current.key);
+      return true;
+    });
+  }
+
+  retryPhoto(previous: Job, key: string, createdAt: number): Promise<boolean> {
+    return this.change(previous, (store, current) => {
+      if (!canRetryPhoto(current) || !key || key === current.key) return false;
+      // Insert the entire persisted photo under the new idempotency key and remove
+      // the definitively rejected attempt in a single strict transaction.
+      store.add({ ...current, key, createdAt, state: 'queued', operation: undefined,
+        resultId: undefined, error: undefined, localVersion: 0 });
+      store.delete(current.key);
+      return true;
+    });
+  }
+
+  private async change(previous: Job, action: (store: IDBObjectStore, current: Job) => boolean): Promise<boolean> {
+    const database = await this.opened;
+    return new Promise((resolve, reject) => {
+      const tx = database.transaction('operations', 'readwrite', { durability: 'strict' });
+      const store = tx.objectStore('operations');
+      let result = false;
+      const request = store.get(previous.key);
+      request.onsuccess = () => {
+        const current = request.result as Job | undefined;
+        if (current && sameRecord(current, previous)) result = action(store, current);
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error);
+    });
   }
 
   private async run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
