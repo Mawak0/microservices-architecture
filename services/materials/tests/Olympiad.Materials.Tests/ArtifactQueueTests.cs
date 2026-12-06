@@ -36,6 +36,43 @@ public sealed class ArtifactQueueTests
         Assert.Equal(new byte[] { 5 }, await queries.ArtifactAsync(Sample.Admin().Actor, "job", default));
         Assert.Single(await store.ExecuteAsync((tx, ct) => tx.Outbox.GetPendingAsync(100, ct), default));
     }
+    [Fact]
+    public async Task ExpiredRenderingFailureLeavesJobAvailableForReplacement()
+    {
+        var store = new MemoryTransactions(); var clock = new StubDependencies(); var artifacts = new MemoryArtifacts();
+        var renderer = new BlockingRenderer();
+        await Add(store);
+        var old = new ProcessPrintJobs(store, renderer, clock, artifacts).ExecuteNextAsync(default);
+        await renderer.Started.Task;
+        clock.Now = clock.Now.AddMinutes(11);
+        renderer.Release.SetException(new InvalidOperationException("late failure"));
+        await old;
+        Assert.True(await new ProcessPrintJobs(store, new Renderer(), clock, artifacts).ExecuteNextAsync(default));
+        Assert.Single(await store.ExecuteAsync((tx, ct) => tx.Outbox.GetPendingAsync(100, ct), default));
+    }
+
+    [Fact]
+    public async Task InvalidArtifactIsTerminalAndDoesNotPublishReadyEvent()
+    {
+        var store = new MemoryTransactions(); var clock = new StubDependencies();
+        await Add(store);
+        var processor = new ProcessPrintJobs(store, new Renderer(), clock, new InvalidArtifacts());
+        Assert.True(await processor.ExecuteNextAsync(default));
+        var job = await store.ExecuteAsync((tx, ct) => tx.PrintJobs.FindAsync("job", ct), default);
+        Assert.Equal(PrintStatus.Failed, job!.Status);
+        Assert.Equal("PDF_ARTIFACT_INVALID", job.Error!.Code);
+        clock.Now = clock.Now.AddHours(1);
+        Assert.False(await processor.ExecuteNextAsync(default));
+        Assert.Empty(await store.ExecuteAsync((tx, ct) => tx.Outbox.GetPendingAsync(100, ct), default));
+    }
+
+    private sealed class InvalidArtifacts : IPrintArtifactStorage
+    {
+        public Task<PrintArtifact> SaveAsync(string jobId, string token, byte[] bytes, CancellationToken ct) =>
+            throw new ArgumentException("Invalid size");
+        public Task<byte[]> ReadAsync(PrintArtifact artifact, CancellationToken ct) => throw new NotSupportedException();
+    }
+
     private static Task<bool> Add(MemoryTransactions store) => store.ExecuteAsync(async (tx, ct) => { await tx.PrintJobs.AddAsync(new("job", "game", "team", Sample.Snapshot()), ct); return true; }, default);
     private sealed class Renderer : IPdfRenderer { public Task<byte[]> RenderAsync(PrintSnapshot s,CancellationToken ct) => Task.FromResult(new byte[] { 5 }); }
     private sealed class BlockingRenderer : IPdfRenderer
