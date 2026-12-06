@@ -11,12 +11,15 @@ export interface Job extends Command {
   operation?: string;
   resultId?: string;
   error?: string;
+  /** Local fencing version for concurrent tabs. Older stored entries start at zero. */
+  localVersion?: number;
 }
 export interface JobStore {
   list(actorId: string): Promise<Job[]>;
   create(job: Job): Promise<Job>;
-  put(job: Job): Promise<unknown>;
-  delete(key: string): Promise<unknown>;
+  update(previous: Job, job: Job): Promise<boolean>;
+  delete(job: Job): Promise<boolean>;
+  retryPhoto(previous: Job, key: string, createdAt: number): Promise<boolean>;
 }
 interface RemoteStatus { status: string; resourceId?: string; code?: string; lastError?: string }
 /** All terminal actions on the same assignment compete for one local lease. */
@@ -25,6 +28,20 @@ export const assignmentAction = (job: Command) => job.service === 'review' && !!
 export const pendingAssignment = (job: Job, token?: string) =>
   !!token && job.token === token && assignmentAction(job) && pending(job.state);
 const pending = (state: JobState) => state === 'queued' || state === 'accepted';
+// A new key is safe only after a definitive business rejection that can stop
+// applying when the admission state changes. A transport error, status lookup
+// failure or a stale retake must never create another submission.
+export function canRetryPhoto(job: Job): boolean {
+  if (job.state !== 'conflict' || job.service !== 'intake' ||
+      (job.method ?? 'POST') !== 'POST' ||
+      job.error !== 'RETAKE_APPROVAL_REQUIRED') return false;
+  const body = job.body as { qrToken?: string; imageBase64?: string; imageMediaType?: string;
+    legibilityConfirmed?: boolean; gameId?: string; retakeId?: string; checkId?: string } | undefined;
+  if (body?.legibilityConfirmed !== true || !body.qrToken || !body.imageBase64 ||
+      !['image/png', 'image/jpeg'].includes(body.imageMediaType ?? '')) return false;
+  return /^\/receipts\/[^/]+\/retakes$/.test(job.path) && !!body.retakeId && !!body.checkId;
+}
+
 type Lock = (name: string, run: () => Promise<void>) => Promise<unknown>;
 
 export const lockTab: Lock = (name, run) =>
@@ -51,8 +68,14 @@ export class OperationQueue {
 
   async remove(job: Job) {
     if (job.actorId !== this.api.actorId || pending(job.state)) return;
-    await this.store.delete(job.key);
+    if (await this.store.delete(job)) this.notify();
+  }
+
+  async retryPhoto(job: Job): Promise<boolean> {
+    if (job.actorId !== this.api.actorId || !canRetryPhoto(job)) return false;
+    const retried = await this.store.retryPhoto(job, crypto.randomUUID(), Date.now());
     this.notify();
+    return retried;
   }
 
   flush(): Promise<unknown> {
@@ -61,10 +84,7 @@ export class OperationQueue {
         const jobs = (await this.list()).filter(job => pending(job.state)).sort((a, b) => a.createdAt - b.createdAt);
         for (const job of jobs) {
           const updated = await advance(job, this.api);
-          if (updated !== job) {
-            await this.store.put(updated);
-            this.notify();
-          }
+          if (updated !== job && await this.store.update(job, updated)) this.notify();
         }
       }).finally(() => { this.running = undefined; });
     }
@@ -77,7 +97,7 @@ export class OperationQueue {
 export async function advance(job: Job, api: Pick<StaffApi, 'read' | 'submit'>): Promise<Job> {
   try {
     if (job.operation) {
-      const status = await api.read<RemoteStatus>(job.service, job.operation, AbortSignal.timeout(8_000));
+      const status = await api.read<RemoteStatus>(job.service, job.operation, AbortSignal.timeout(8_000), job.gameId);
       if (status.status === 'Completed') return complete(job, status.resourceId);
       if (status.status === 'Failed') return { ...job, state: 'conflict', error: status.lastError ?? status.code ?? 'REQUEST_FAILED' };
       return job;
@@ -92,9 +112,9 @@ export async function advance(job: Job, api: Pick<StaffApi, 'read' | 'submit'>):
     return complete(job, data?.id);
   } catch (error) {
     if (!(error instanceof ApiError)) return job;
+    // Losing access to the status endpoint does not prove the accepted request failed.
+    if (job.operation) return error.status === 404 ? { ...job, operation: undefined, state: 'queued' } : job;
     if ([401, 408, 429].includes(error.status) || error.status >= 500 || error.code === 'SESSION_CHANGED') return job;
-    if (job.operation && error.status === 404) return { ...job, operation: undefined, state: 'queued' };
-    if (error.code === 'SESSION_CHANGED') return job;
     return { ...job, state: 'conflict', error: error.code };
   }
 }

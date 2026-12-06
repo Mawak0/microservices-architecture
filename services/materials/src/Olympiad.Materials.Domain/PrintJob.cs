@@ -43,27 +43,30 @@ public sealed class PrintJob
         return true;
     }
 
+    public bool OwnsLease(string token, DateTimeOffset now) =>
+        Status == PrintStatus.Running && ProcessingToken == token && ProcessingExpiresAt > now;
+
     public bool RetryStorage(string token, DateTimeOffset now)
     {
-        if (Status != PrintStatus.Running || ProcessingToken != token || ProcessingExpiresAt <= now) return false;
+        if (!OwnsLease(token, now)) return false;
         StorageFailures = Math.Min(StorageFailures + 1, 6);
         NextAttemptAt = now.AddSeconds(Math.Min(30, 1 << (StorageFailures - 1)));
         Status = PrintStatus.Pending; ProcessingToken = null; ProcessingExpiresAt = null;
         return true;
     }
 
-    public void Complete(string token, string artifactUrl)
+    public void Complete(string token, DateTimeOffset now, string artifactUrl)
     {
-        EnsureOwnership(token); Status = PrintStatus.Completed; ArtifactUrl = Guard.Id(artifactUrl, nameof(artifactUrl));
+        EnsureOwnership(token, now); Status = PrintStatus.Completed; ArtifactUrl = Guard.Id(artifactUrl, nameof(artifactUrl));
         ProcessingToken = null; ProcessingExpiresAt = null;
     }
-    public void Fail(string token, PrintFailure failure)
+    public void Fail(string token, DateTimeOffset now, PrintFailure failure)
     {
-        EnsureOwnership(token); Status = PrintStatus.Failed; Error = failure; ProcessingToken = null; ProcessingExpiresAt = null;
+        EnsureOwnership(token, now); Status = PrintStatus.Failed; Error = failure; ProcessingToken = null; ProcessingExpiresAt = null;
     }
-    private void EnsureOwnership(string token)
+    private void EnsureOwnership(string token, DateTimeOffset now)
     {
-        if (Status != PrintStatus.Running || token != ProcessingToken)
+        if (!OwnsLease(token, now))
             throw new DomainException("PRINT_ASSIGNMENT_STALE", "This print attempt no longer owns the job.");
     }
 }

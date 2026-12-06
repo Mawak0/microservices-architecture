@@ -47,8 +47,8 @@ export class StaffApi {
 
   forGame(gameId: string) { return new StaffApi(this.actorId, this.send, gameId, this.onSessionExpired, this.session); }
 
-  read<T>(service: Service, path: string, signal?: AbortSignal) {
-    return this.request(service, path, { signal }).then(json<T>);
+  read<T>(service: Service, path: string, signal?: AbortSignal, gameId = this.gameId) {
+    return this.request(service, path, { signal }, gameId).then(json<T>);
   }
 
   async command<T>(spec: Command): Promise<T> {
@@ -94,4 +94,4 @@ export class StaffApi {
 }
 
 export const getSession = () => fetch('/api/session', { signal: AbortSignal.timeout(8_000) }).then(json<Actor>);
-export const getDirectory = () => fetch('/api/context').then(json<Directory>);
+export const getDirectory = () => fetch('/api/context', { signal: AbortSignal.timeout(8_000) }).then(json<Directory>);

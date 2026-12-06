@@ -2,7 +2,7 @@ import { type ComponentType, useEffect, useMemo, useState } from 'react';
 import { ApiError, getDirectory, getSession, StaffApi } from './api';
 import { message } from './messages';
 import { OutboxStore } from './outbox-store';
-import { OperationQueue, type Job } from './queue';
+import { OperationQueue, canRetryPhoto, type Job } from './queue';
 import { can, type Actor, type Directory, type Game } from './types';
 
 export interface Workstation {
@@ -61,7 +61,8 @@ const labels: Record<Job['state'], string> = {
 };
 
 function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
-  const { actor, directory } = session;
+  const { actor } = session;
+  const [directory, setDirectory] = useState(session.directory);
   const [sessionExpired, setSessionExpired] = useState(false);
   const api = useMemo(() => new StaffApi(actor.id, undefined, undefined, () => setSessionExpired(true)), [actor.id]);
   const queue = useMemo(() => new OperationQueue(api, new OutboxStore()), [api]);
@@ -76,6 +77,13 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const active = visible.find(area => area.id === section) ?? visible[0];
   const games = directory.tournaments.flatMap(tournament => tournament.games);
   const game = games.find(item => item.id === gameId);
+  useEffect(() => {
+    if (gameId && !game) {
+      sessionStorage.removeItem('staff-game:' + actor.id);
+      choose('');
+      setDirty(false);
+    }
+  }, [actor.id, gameId, game]);
   const gameApi = useMemo(() => api.forGame(gameId), [api, gameId]);
 
   useEffect(() => {
@@ -92,16 +100,26 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
       if (navigator.onLine && !sessionExpired) void queue.flush().catch(() => setFailure('Очередь не удалось сохранить.'));
       void update();
     }
-    function connected() { setOnline(navigator.onLine); tick(); }
+    function connected() { setOnline(navigator.onLine); tick(); void checkSession(); }
     let checkingSession = false;
     async function checkSession() {
       if (checkingSession || sessionExpired || !navigator.onLine) return;
       checkingSession = true;
       try {
         const latest = await getSession();
-        if (!closed && (latest.id !== actor.id || [...latest.roles].sort().join() !== [...actor.roles].sort().join())) api.invalidateSession();
+        if (closed) return;
+        if (latest.id !== actor.id || [...latest.roles].sort().join() !== [...actor.roles].sort().join()) {
+          api.invalidateSession();
+          return;
+        }
+        const refreshed = await getDirectory();
+        if (!closed) setDirectory(previous =>
+          JSON.stringify(previous) === JSON.stringify(refreshed) ? previous : refreshed);
       } catch (error) {
-        if (!closed && error instanceof ApiError && error.status === 401) api.invalidateSession();
+        if (!closed && error instanceof ApiError) {
+          if (error.status === 401) api.invalidateSession();
+          else if (error.status === 403) setDirectory({ tournaments: [] });
+        }
       } finally { checkingSession = false; }
     }
     queue.changed.addEventListener('change', update);
@@ -128,6 +146,16 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
     setDirty(false);
     sessionStorage.setItem('staff-game:' + actor.id, id);
     choose(id);
+  }
+
+  async function retryPhoto(job: Job) {
+    if (sessionExpired || !games.some(game => game.id === job.gameId)) return;
+    if (!window.confirm('Повторно отправить сохранённый снимок?')) return;
+    try {
+      if (await queue.retryPhoto(job) && navigator.onLine) await queue.flush();
+    } catch {
+      setFailure('Не удалось повторить отправку. Снимок сохранён в очереди.');
+    }
   }
 
   async function logout() {
@@ -172,6 +200,8 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
           {jobs.length === 0 ? <p>Очередь пуста.</p> : <ul>
             {jobs.slice().reverse().map(job => <li key={job.key}>
               <span>{job.label} · {labels[job.state]} {job.error && '· ' + message(job.error)}</span>
+              {canRetryPhoto(job) && !sessionExpired && games.some(game => game.id === job.gameId) &&
+                <button onClick={() => void retryPhoto(job)}>Повторить отправку</button>}
               {(job.state === 'done' || job.state === 'conflict') && <button className="quiet"
                 onClick={() => {
                   if (job.state === 'done' || window.confirm('Удалить сохранённое действие?'))
