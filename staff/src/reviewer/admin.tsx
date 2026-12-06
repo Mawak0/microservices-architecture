@@ -40,7 +40,7 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
   const retakes = useQuery(async signal => ({
     scope: retakeScope,
     page: await api.read<Page<Retake>>('review', filterUrl('/retakes', { ...key, offset: retakeOffset, limit: 30 }), signal),
-  }), [api, retakeScope, online, jobs]);
+  }), [api, retakeScope, online, jobs], 10_000);
   const currentRetakes = retakes.error == null && retakes.data?.scope === retakeScope ? retakes.data.page : undefined;
   const quota = useQuery(signal => api.read<Quota>('review', '/appeal-quotas/' + game.id, signal), [api, game.id, online, jobs]);
   const counts = useQuery(signal => api.read<Counts>('review', filterUrl('/review-queues', key), signal), [api, game.id, online, jobs], 10_000);
@@ -93,7 +93,7 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
       const job = await queue.enqueue(game.id, label, command);
       if (retakeCheck) {
         setLocalRetakes(previous => [...previous.filter(item => item.path !== job.path), job]);
-        if (command.path.endsWith('/approve') && selectionRef.current === selectedAtSubmit)
+        if ((command.path.endsWith('/approve') || command.path.endsWith('/cancel')) && selectionRef.current === selectedAtSubmit)
           setReason(value => value === reasonAtSubmit ? '' : value);
       } else setReason('');
       if (online) void queue.flush().catch(error => setProblem(message(error)));
@@ -108,11 +108,14 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
     setReason('');
   }
 
-  function canApprove(item: Retake) {
-    return item.requiresApproval && !item.approved && !!check && check.id === item.checkId &&
+  function canCancel(item: Retake) {
+    return !!check && check.id === item.checkId &&
       check.status === 'awaiting-retake' && item.imageVersion === currentVersion &&
       version === currentVersion && !!currentPhoto && !!reason.trim() && !working &&
-      !pendingRetakes.some(job => job.path === '/checks/' + item.checkId + '/retakes/' + item.id + '/approve');
+      !pendingRetakes.some(job => job.path.startsWith('/checks/' + item.checkId + '/retakes/' + item.id + '/'));
+  }
+  function canApprove(item: Retake) {
+    return item.requiresApproval && !item.approved && canCancel(item);
   }
 
   return <div className="stack">
@@ -158,6 +161,11 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
             void send('Разрешение на пересъёмку', { service: 'review', body: { reason: reason.trim() },
               path: '/checks/' + item.checkId + '/retakes/' + item.id + '/approve' }, 'Разрешить пересъёмку этого бланка?');
           }}>Разрешить пересъёмку</button>}
+          <button className="quiet" disabled={!canCancel(item)} onClick={() => {
+            if (!canCancel(item)) return;
+            void send('Отмена пересъёмки', { service: 'review', body: { reason: reason.trim() },
+              path: '/checks/' + item.checkId + '/retakes/' + item.id + '/cancel' }, 'Отменить запрос пересъёмки этого бланка?');
+          }}>Отменить пересъёмку</button>
         </li>)}</ul>
         <div className="row">
           {retakeOffset > 0 && <button className="quiet" onClick={() => setRetakeOffset(retakeOffset - 30)}>Предыдущие пересъёмки</button>}
@@ -190,9 +198,9 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
             <span>{verdictText(item.verdict)} · {item.actorId}</span><time>{item.recordedAt}</time>{item.reason}
           </li>)}</ul>
           <div className="row">
-            <button disabled={!reason.trim() || !check.verdict || working} onClick={() => void send('Административное исправление', {
+            <button disabled={!reason.trim() || !check.verdict || working || version !== currentVersion || !currentPhoto?.blob || check.status === 'awaiting-retake'} onClick={() => void send('Административное исправление', {
               service: 'review', path: '/checks/' + check.id + '/corrections',
-              body: { revision: check.revision, reason: reason.trim(), verdict: opposite(check.verdict) },
+              body: { revision: check.revision, imageVersion: check.imageVersion, reason: reason.trim(), verdict: opposite(check.verdict) },
             }, 'Исправить вердикт в выбранном деле?')}>Исправить вердикт</button>
           </div>
         </>}

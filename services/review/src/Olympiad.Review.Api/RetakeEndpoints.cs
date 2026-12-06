@@ -30,7 +30,14 @@ internal static class RetakeEndpoints
                 Required.Text(body.Reason), c.RequestAborted));
         }).WithMetadata(new Roles("admin"));
 
-        app.MapGet("/retakes", async (HttpContext c, IRetakeWorklist reader) =>
+        app.MapPost("/checks/{id}/retakes/{requestId}/cancel", async (string id, string requestId, HttpContext c, CancelRetake handler) =>
+        {
+            var body = await Transport.Body<Approval>(c);
+            return Transport.Reply(await handler.Execute(await Transport.Identity(c), id, requestId,
+                Required.Text(body.Reason), c.RequestAborted));
+        }).WithMetadata(new Roles("admin"));
+
+        app.MapGet("/retakes", async (HttpContext c, RetakeList reader) =>
         {
             if (!PrivateResponses.TryPage(c.Request, out var offset, out var limit))
                 throw new DomainFailure("VALIDATION_ERROR", FailureKind.Validation);

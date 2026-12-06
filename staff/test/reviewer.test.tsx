@@ -144,9 +144,9 @@ it('releases the current and prepared assignments without issuing verdicts', asy
   await screen.findByAltText('Бланк задачи 1');
   fireEvent.click(screen.getByText('Вернуть задание'));
   await screen.findByText('Взять следующую карточку');
-  expect(api.command).toHaveBeenCalledWith(expect.objectContaining({ path: '/checks/check-1/release', token: 'token-1' }));
-  expect(api.command).toHaveBeenCalledWith(expect.objectContaining({ path: '/checks/check-2/release', token: 'token-2' }));
-  expect(queue.enqueue).not.toHaveBeenCalled();
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(2));
+  expect(queue.enqueue).toHaveBeenCalledWith('g', expect.any(String), expect.objectContaining({ path: '/checks/check-1/release', token: 'token-1' }));
+  expect(queue.enqueue).toHaveBeenCalledWith('g', expect.any(String), expect.objectContaining({ path: '/checks/check-2/release', token: 'token-2' }));
 });
 
 it('admin inspects the requested photo version and sends only confirmed changes', async () => {
@@ -172,15 +172,13 @@ it('admin inspects the requested photo version and sends only confirmed changes'
   expect((screen.getByText('Запросить пересъёмку') as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText('Для выбранного бланка уже запрошена пересъёмка.')).toBeDefined();
   fireEvent.change(screen.getByLabelText('Причина'), { target: { value: 'После сверки' } });
-  fireEvent.click(screen.getByText('Исправить вердикт'));
-  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(2));
-  expect(queue.enqueue.mock.calls[1][2]).toMatchObject({ path: '/checks/check-3/corrections',
-    body: { verdict: 'correct', revision: 1, reason: 'После сверки' } });
+  expect((screen.getByText('Исправить вердикт') as HTMLButtonElement).disabled).toBe(true);
+  expect(queue.enqueue).toHaveBeenCalledTimes(1);
   await waitFor(() => expect((screen.getByText('Установить') as HTMLButtonElement).disabled).toBe(false));
   fireEvent.change(screen.getByLabelText('Новый лимит'), { target: { value: '4' } });
   fireEvent.click(screen.getByText('Установить'));
-  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(3));
-  expect(queue.enqueue.mock.calls[2][2]).toMatchObject({ path: '/appeal-quotas/g', method: 'PUT', body: { limit: 4 } });
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(2));
+  expect(queue.enqueue.mock.calls[1][2]).toMatchObject({ path: '/appeal-quotas/g', method: 'PUT', body: { limit: 4 } });
 });
 
 it('shows the retake action in its section and sends a confirmed request for the selected case', async () => {
@@ -269,4 +267,36 @@ it('keeps the newer checker card open when an earlier retake is rejected', async
   await screen.findByText(/Актуальное дело: задача 1, версия снимка 3/);
   expect(screen.getByAltText('Бланк задачи 2')).toBeDefined();
   expect(queue.enqueue).toHaveBeenCalledTimes(1);
+});
+
+it('restores a previously acquired appeal, excluding assignments with saved decisions', async () => {
+  const { props, api } = context();
+  const previous = { id: 'previous-appeal', check: check(3, 'appeal-checking'), reason: 'Существующее обращение' };
+  const original = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path.startsWith('/checks/activity')
+    ? Promise.resolve({ assignments: [previous.check], activeAppeals: [previous], decisions: [], nextOffset: null })
+    : original(service, path));
+  render(<Checker {...props}/>);
+  fireEvent.click(await screen.findByText('Апелляции · 1'));
+  fireEvent.click(screen.getByText('Взять следующую карточку'));
+  await screen.findByText(previous.reason);
+  expect(api.command).not.toHaveBeenCalledWith(expect.objectContaining({ path: '/appeals/next' }));
+});
+
+it('does not correct a current verdict using a historical photograph', async () => {
+  const { props, queue } = context();
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<Administration {...props}/>);
+  fireEvent.click(await screen.findByText('Открыть задачу 3'));
+  await screen.findByAltText('Версия 2');
+  fireEvent.change(screen.getByLabelText('Причина'), { target: { value: 'После сверки' } });
+  fireEvent.change(screen.getByLabelText('Версия снимка'), { target: { value: '1' } });
+  await screen.findByAltText('Версия 1');
+  expect((screen.getByText('Исправить вердикт') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Версия снимка'), { target: { value: '2' } });
+  await screen.findByAltText('Версия 2');
+  fireEvent.click(screen.getByText('Исправить вердикт'));
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1));
+  expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/checks/check-3/corrections',
+    body: { revision: 1, imageVersion: 2, reason: 'После сверки', verdict: 'correct' } });
 });

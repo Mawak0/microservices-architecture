@@ -11,6 +11,7 @@ export interface StaffClient {
 export interface PendingActions {
   enqueue(gameId: string, label: string, command: Command, consumeDraft?: boolean): Promise<Job>;
   flush(): Promise<unknown>;
+  list?(): Promise<Job[]>;
 }
 export interface CaptureDraft {
   key: string;

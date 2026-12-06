@@ -17,6 +17,8 @@ public sealed class RetakeAdmission(IIntakeUnitOfWork store, IBlankRegistry regi
         var blank = await VerifyBlankAsync(receipt, qrToken, ct);
         var current = await AuthorizeAsync(receipt, selection, ct);
         await RequireCurrentVersionAsync(receipt.Id, current.Ticket.ImageVersion, ct);
+        if (await store.ExecuteAsync((s, token) => s.Images.IsCancelledAsync(selection.RetakeId, token), ct))
+            throw new IntakeException(IntakeError.RetakeConflict, "This retake was cancelled.");
         return blank;
     }
 

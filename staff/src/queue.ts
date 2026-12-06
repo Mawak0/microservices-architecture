@@ -21,6 +21,11 @@ export interface JobStore {
   delete(job: Job): Promise<boolean>;
 }
 interface RemoteStatus { status: string; resourceId?: string; code?: string; lastError?: string }
+/** All terminal actions on the same assignment compete for one local lease. */
+export const assignmentAction = (job: Command) => job.service === 'review' && !!job.token &&
+  /^\/(?:checks\/[^/]+\/(?:verdict|retakes|release)|appeals\/[^/]+\/(?:resolve|release))$/.test(job.path);
+export const pendingAssignment = (job: Job, token?: string) =>
+  !!token && job.token === token && assignmentAction(job) && pending(job.state);
 const pending = (state: JobState) => state === 'queued' || state === 'accepted';
 type Lock = (name: string, run: () => Promise<void>) => Promise<unknown>;
 

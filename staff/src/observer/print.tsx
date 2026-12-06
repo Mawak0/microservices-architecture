@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Workstation } from '../app';
 import { message } from '../messages';
-import { filterUrl, useQuery } from '../query';
+import { filterUrl, useScopedQuery } from '../query';
 import { can, type Page } from '../types';
 import { Subjects } from './lookup';
 
@@ -30,11 +30,11 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
   const [working, setWorking] = useState(false);
   const [count, setCount] = useState(1);
   const [modifier, setModifier] = useState('');
-  const list = useQuery(signal => api.read<Page<PrintJob>>('materials',
-    filterUrl('/print-jobs', { gameId: game.id, teamId: team, offset: printOffset, limit: 30 }), signal), [api, game.id, team, printOffset, jobs, online]);
-  const blanks = useQuery(signal => api.read<Page<Blank>>('materials',
-    filterUrl('/blanks', { gameId: game.id, teamId: team, taskId: task, offset, limit: 25 }), signal),
-  [api, game.id, team, task, offset, jobs, online]);
+  const sending = useRef(false);
+  const printPath = filterUrl('/print-jobs', { gameId: game.id, teamId: team, offset: printOffset, limit: 30 });
+  const blankPath = filterUrl('/blanks', { gameId: game.id, teamId: team, taskId: task, offset, limit: 25 });
+  const list = useScopedQuery(printPath, signal => api.read<Page<PrintJob>>('materials', printPath, signal), [api, jobs, online]);
+  const blanks = useScopedQuery(blankPath, signal => api.read<Page<Blank>>('materials', blankPath, signal), [api, jobs, online]);
 
   async function enqueue(label: string, path: string, body: object) {
     setProblem('');
@@ -43,15 +43,17 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
   }
 
   async function safely(work: () => Promise<void>) {
-    if (working) return;
+    if (sending.current) return;
+    sending.current = true;
     setWorking(true);
     try { await work(); }
     catch (error) { setProblem(message(error)); }
-    finally { setWorking(false); }
+    finally { sending.current = false; setWorking(false); }
   }
 
   function prepare(blankIds: string[]) {
     if (!team && !can(actor, 'admin')) { setProblem('Для печати выберите команду.'); return Promise.resolve(); }
+    if (!blanks.data) { setProblem('Дождитесь списка бланков по выбранным фильтрам.'); return Promise.resolve(); }
     const taskIds = taskCards ? (task ? [task] : game.tasks.map(item => item.id)) : [];
     return enqueue('Печатные материалы', '/print-jobs', { gameId: game.id, teamId: team || null, blankIds, taskIds });
   }
@@ -77,14 +79,15 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
     <section className="panel stack">
       <h1>Печатные материалы</h1>
       <div className="row">
-        <Subjects game={game} team={team} task={task}
-          setTeam={value => { setTeam(value); setOffset(0); setPrintOffset(0); select([]); }}
-          setTask={value => { setTask(value); setOffset(0); select([]); }}/>
+        <Subjects game={game} team={team} task={task} disabled={working}
+          setTeam={value => { setTeam(value); setOffset(0); setPrintOffset(0); select([]); setNotice(''); }}
+          setTask={value => { setTask(value); setOffset(0); select([]); setNotice(''); }}/>
       </div>
       {problem && <p role="alert">{problem}</p>}
       {notice && <p role="status">{notice}</p>}
       {blanks.error != null && <p role="status">Список бланков недоступен.</p>}
-      <fieldset>
+      {!blanks.data && !blanks.error && <p role="status">Загрузка бланков…</p>}
+      <fieldset disabled={working || !blanks.data}>
         <legend>Бланки в PDF</legend>
         {blanks.data?.items.length === 0 && blanks.error == null && <p>Бланки по этим фильтрам не найдены.</p>}
         {(blanks.data?.items ?? []).map(blank => <label key={blank.id}>
@@ -97,7 +100,7 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
       <div className="row">
         {offset > 0 && <button className="quiet" onClick={() => setOffset(offset - 25)}>Предыдущие бланки</button>}
         {blanks.data?.nextOffset != null && <button className="quiet" onClick={() => setOffset(blanks.data!.nextOffset!)}>Следующие бланки</button>}
-        <button disabled={working || !selected.length && !taskCards || !team && !can(actor, 'admin')} onClick={() => void safely(() => prepare(selected))}>Подготовить PDF</button>
+        <button disabled={working || !blanks.data || !selected.length && !taskCards || !team && !can(actor, 'admin')} onClick={() => void safely(() => prepare(selected))}>Подготовить PDF</button>
         <button className="quiet" disabled={working || !team || !online} onClick={() => void safely(entireKit)}>Весь комплект</button>
       </div>
       {!team && !can(actor, 'admin') && <p role="status">Для печати выберите команду.</p>}

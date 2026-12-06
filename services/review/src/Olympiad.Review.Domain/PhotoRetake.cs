@@ -3,6 +3,7 @@ namespace Olympiad.Review.Domain;
 public sealed record PhotoRetake(string Id, string RequestedBy, DateTimeOffset RequestedAt,
     bool RequiresApproval, bool ResumeAppeal, string? ApprovedBy = null, string? ApprovalReason = null);
 public sealed record AppliedPhotoRetake(string Id, int ImageVersion);
+public sealed record CancelledPhotoRetake(PhotoRetake Request, string ActorId, string Reason, DateTimeOffset CancelledAt, int ImageVersion);
 
 public sealed partial class AnswerCheck
 {
@@ -31,6 +32,17 @@ public sealed partial class AnswerCheck
         var request = RequireRetake(requestId);
         if (request.ApprovedBy is null)
             Retake = request with { ApprovedBy = admin, ApprovalReason = Required.Text(reason) };
+    }
+
+    // This transition is permitted only after Intake has durably fenced the
+    // request. The discarded lease is never restored.
+    public void CancelRetake(string requestId, string actor, string reason, DateTimeOffset now)
+    {
+        var request = RequireRetake(requestId);
+        cancelledRetakes.Add(new(request, Required.Text(actor), Required.Text(reason), now, Receipt.ImageVersion));
+        Retake = null;
+        Invalidate();
+        Stage = request.ResumeAppeal ? CheckStage.AppealPending : Verdict is not null ? CheckStage.Checked : CheckStage.Pending;
     }
 
     public bool ApplyRetake(string requestId, string receiptId, string blankId, string gameId, int imageVersion)
@@ -70,7 +82,7 @@ public sealed partial class AnswerCheck
         if (expected != Revision) throw new DomainFailure("REVISION_CONFLICT");
     }
 
-    private void RequireImageVersion(int? expected)
+    public void RequireImageVersion(int? expected)
     {
         // Older clients may omit the initial version only; after a retake the
         // verdict revision may still be unchanged, so the photo must be fenced separately.

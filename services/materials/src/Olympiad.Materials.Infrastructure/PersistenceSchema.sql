@@ -43,3 +43,6 @@ CREATE INDEX IF NOT EXISTS kits_game_search ON kits(game_id,id);
 CREATE INDEX IF NOT EXISTS blanks_game_search ON blanks(game_id,number);
 CREATE INDEX IF NOT EXISTS blanks_team_task_search ON blanks(game_id,team_id,task_id);
 CREATE INDEX IF NOT EXISTS print_jobs_game_search ON print_jobs(game_id,created_order DESC,id);
+
+ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
+ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS storage_failures INTEGER NOT NULL DEFAULT 0;

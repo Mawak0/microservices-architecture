@@ -7,6 +7,27 @@ namespace Olympiad.Intake.Infrastructure.Persistence;
 
 internal sealed class ReceiptImageVersions(PostgresScope db) : IReceiptImageVersions
 {
+    public Task<bool> IsCancelledAsync(string retakeId, CancellationToken ct) =>
+        db.ExistsAsync("SELECT 1 FROM retake_decisions WHERE request_id=@id AND cancelled", ct, ("@id", retakeId));
+
+    // The unique decision is written in the same serializable transaction as the
+    // replacement image. A cancellation and upload cannot both commit.
+    public async Task<bool> DecideRetakeAsync(string retakeId, string receiptId, int baseVersion, bool cancel, CancellationToken ct)
+    {
+        var args = new (string, object?)[] { ("@id",retakeId), ("@receipt",receiptId), ("@version",baseVersion), ("@cancel",cancel) };
+        await db.ExecuteAsync("""
+            INSERT INTO retake_decisions(request_id,receipt_id,base_version,cancelled)
+            SELECT @id,@receipt,@version,@cancel
+            WHERE (SELECT max(version) FROM receipt_images WHERE receipt_id=@receipt)=@version
+            ON CONFLICT(request_id) DO NOTHING
+            """, ct, args);
+        await using var command = db.Command("SELECT receipt_id,base_version,cancelled FROM retake_decisions WHERE request_id=@id", ("@id",retakeId));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct) || reader.GetString(0) != receiptId || reader.GetInt32(1) != baseVersion)
+            throw new IntakeException(IntakeError.RetakeConflict, "Retake version or identity has changed.");
+        return reader.GetBoolean(2) == cancel;
+    }
+
     public async Task<int> LatestAsync(string receiptId, CancellationToken ct)
     {
         await using var c = db.Command("SELECT coalesce(max(version),0) FROM receipt_images WHERE receipt_id=@id", ("@id", receiptId));

@@ -66,6 +66,13 @@ internal static class Endpoints
                 : await handler.ExecuteAsync(gameId, qrToken, c.RequestAborted);
             return Results.Ok(result);
         }).WithMetadata(new RequiredRoles("observer"));
+        app.MapPost("/integrations/retake-cancellations", async (HttpContext c, CancelRetakeUpload handler) =>
+        {
+            var request = await ReadAsync<RetakeCancellation>(c);
+            Required(request.RetakeId); Required(request.ReceiptId); Required(request.GameId); Required(request.BlankId);
+            ValidateVersion(request.ImageVersion);
+            return Results.Ok(await handler.ExecuteAsync(request, c.RequestAborted));
+        }).WithMetadata(new RequiredRoles("integration"));
         app.MapPost("/receipts/{id}/retakes", async (string id, HttpContext c, RetakeUpload handler) =>
         {
             var request = await ReadAsync<RetakeUploadRequest>(c);

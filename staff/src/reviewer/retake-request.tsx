@@ -5,7 +5,7 @@ import { useQuery } from '../query';
 import type { Check } from './work';
 
 export function retakeCheckId(path: string) {
-  const match = path.match(/^\/checks\/([a-zA-Z0-9_-]+)\/retakes(?:\/[a-zA-Z0-9_-]+\/approve)?$/);
+  const match = path.match(/^\/checks\/([a-zA-Z0-9_-]+)\/retakes(?:\/[a-zA-Z0-9_-]+\/(?:approve|cancel))?$/);
   return match?.[1];
 }
 

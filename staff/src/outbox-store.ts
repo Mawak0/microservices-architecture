@@ -1,6 +1,6 @@
 import { ApiError } from './api';
 import type { CaptureDraft, CaptureDrafts } from './ports';
-import type { Job, JobStore } from './queue';
+import { assignmentAction, pendingAssignment, type Job, type JobStore } from './queue';
 
 const draftScope = (actorId: string, gameId: string) => JSON.stringify([actorId, gameId]);
 const draftKey = (actorId: string, gameId: string, key: string) => JSON.stringify([actorId, gameId, key]);
@@ -87,8 +87,18 @@ export class OutboxStore implements JobStore, CaptureDrafts {
         }
 
         if (!consumeDraft) {
-          store.add(job);
-          return done(job);
+          if (!assignmentAction(job)) {
+            store.add(job);
+            return done(job);
+          }
+          const candidates = store.index('actor').getAll(job.actorId);
+          candidates.onsuccess = () => {
+            if ((candidates.result as Job[]).some(other => pendingAssignment(other, job.token)))
+              return fail(new ApiError(409, 'ASSIGNMENT_ACTION_PENDING'));
+            store.add(job);
+            done(job);
+          };
+          return;
         }
 
         const drafts = tx.objectStore('drafts');

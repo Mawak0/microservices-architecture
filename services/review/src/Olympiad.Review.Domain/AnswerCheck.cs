@@ -8,7 +8,8 @@ public sealed record VerdictRecord(Verdict Verdict, string ActorId, DateTimeOffs
 public sealed record CheckSnapshot(string Id, Receipt Receipt, string ReferenceAnswer, CheckStage Stage, Assignment? Assignment,
     IReadOnlyList<ExpiredAssignment> PreviousAssignments, Verdict? OriginalVerdict,
     Verdict? Verdict, IReadOnlyList<VerdictRecord> History, PhotoRetake? Retake = null,
-    IReadOnlyList<AppliedPhotoRetake>? AppliedRetakes = null, Receipt? AcceptedReceipt = null);
+    IReadOnlyList<AppliedPhotoRetake>? AppliedRetakes = null, Receipt? AcceptedReceipt = null,
+    IReadOnlyList<CancelledPhotoRetake>? CancelledRetakes = null);
 
 /// <summary>One received answer and its fenced ownership; owns every verdict revision.</summary>
 public sealed partial class AnswerCheck
@@ -16,6 +17,7 @@ public sealed partial class AnswerCheck
     private readonly List<ExpiredAssignment> previous;
     private readonly List<VerdictRecord> history;
     private readonly List<AppliedPhotoRetake> appliedRetakes;
+    private readonly List<CancelledPhotoRetake> cancelledRetakes;
     public Receipt? AcceptedReceipt { get; }
     public string Id { get; }
     public Receipt Receipt { get; private set; }
@@ -34,6 +36,7 @@ public sealed partial class AnswerCheck
         Assignment = snapshot.Assignment; OriginalVerdict = snapshot.OriginalVerdict; Verdict = snapshot.Verdict;
         previous = [.. snapshot.PreviousAssignments]; history = [.. snapshot.History];
         appliedRetakes = [.. snapshot.AppliedRetakes ?? []];
+        cancelledRetakes = [.. snapshot.CancelledRetakes ?? []];
         // Snapshots from earlier versions only have the original receipt if no retake occurred yet.
         AcceptedReceipt = snapshot.AcceptedReceipt ?? (Receipt.ImageVersion == 1 ? Receipt : null);
     }
@@ -47,7 +50,7 @@ public sealed partial class AnswerCheck
     }
     public static AnswerCheck Restore(CheckSnapshot snapshot) => new(snapshot);
     public CheckSnapshot Snapshot() => new(Id, Receipt, ReferenceAnswer, Stage, Assignment, previous.ToArray(),
-        OriginalVerdict, Verdict, history.ToArray(), Retake, appliedRetakes.ToArray(), AcceptedReceipt);
+        OriginalVerdict, Verdict, history.ToArray(), Retake, appliedRetakes.ToArray(), AcceptedReceipt, cancelledRetakes.ToArray());
     public bool MatchesAcceptedReceipt(Receipt receipt) => AcceptedReceipt is { } accepted
         ? accepted == receipt
         : Receipt with { ImageVersion = 1, ImageRef = receipt.ImageRef } == receipt;

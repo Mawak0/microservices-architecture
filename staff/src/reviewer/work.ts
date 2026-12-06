@@ -1,5 +1,6 @@
 import type { StaffClient } from '../ports';
 import { ApiError } from '../api';
+import { pendingAssignment, type Job } from '../queue';
 
 export type Verdict = 'correct' | 'incorrect';
 export type Lane = 'checks' | 'appeals';
@@ -11,7 +12,7 @@ export interface Check {
 }
 export interface Appeal { id: string; check: Check; reason?: string }
 export interface Work { check: Check; id: string; lane: Lane; reason?: string; photo?: Blob }
-export interface Activity { assignments: Check[]; decisions: Check[]; nextOffset: number | null }
+export interface Activity { assignments: Check[]; decisions: Check[]; nextOffset: number | null; activeAppeals?: Appeal[] }
 export const verdictText = (value?: Verdict) => value === 'correct' ? 'Верно' : value === 'incorrect' ? 'Неправильно' : 'Ожидает';
 export const opposite = (value?: Verdict): Verdict => value === 'correct' ? 'incorrect' : 'correct';
 export const latestVerdict = (check: Check) => check.verdict ?? check.history?.at(-1)?.verdict ?? check.originalVerdict;
@@ -54,4 +55,13 @@ export async function renewOrRelease(api: StaffClient, work: Work, action: 'rene
   const updated = { ...work, check, id: 'check' in value ? value.id : check.id };
   if (action === 'renew' && !sameAssignment(updated, work)) throw new ApiError(409, 'STALE_ASSIGNMENT');
   return check.lease ? updated : work;
+}
+
+/** Reuse the actor's live assignments, including appeals, before acquiring more.
+ * A saved disposition owns its lease until the server acknowledges or rejects it. */
+export function availableAssignments(activity: Activity | undefined, jobs: Job[], lane: Lane): Work[] {
+  const candidates: Work[] = lane === 'checks'
+    ? (activity?.assignments ?? []).filter(check => check.status === 'checking').map(check => ({ id: check.id, lane, check }))
+    : (activity?.activeAppeals ?? []).map(appeal => ({ ...appeal, lane }));
+  return candidates.filter(work => validLease(work) && !jobs.some(job => pendingAssignment(job, work.check.lease?.token)));
 }

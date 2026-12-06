@@ -33,3 +33,11 @@ CREATE TABLE IF NOT EXISTS receipt_images(
 INSERT INTO receipt_images(receipt_id,version,uploaded_at,object_key,media_type,image_size,image_sha256,download_ref)
 SELECT id,1,accepted_at::timestamptz,object_key,media_type,image_size,image_sha256,image_ref FROM receipts
 ON CONFLICT(receipt_id,version) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS retake_decisions(
+    request_id TEXT PRIMARY KEY, receipt_id TEXT NOT NULL REFERENCES receipts(id),
+    base_version INTEGER NOT NULL CHECK(base_version>0), cancelled BOOLEAN NOT NULL
+);
+INSERT INTO retake_decisions(request_id,receipt_id,base_version,cancelled)
+SELECT request_id,receipt_id,version-1,false FROM receipt_images WHERE request_id IS NOT NULL
+ON CONFLICT(request_id) DO NOTHING;

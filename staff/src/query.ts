@@ -35,6 +35,23 @@ export function useQuery<T>(load: (signal: AbortSignal) => Promise<T>, dependenc
   return { data, error, reload };
 }
 
+// Keep cached results on refresh or a temporary error only for the exact same
+// selection. A different filter must not render (or act on) the old result.
+class ScopedQueryError {
+  constructor(readonly scope: string, readonly error: unknown) {}
+}
+export function useScopedQuery<T>(scope: string, load: (signal: AbortSignal) => Promise<T>, dependencies: DependencyList) {
+  const result = useQuery(async signal => {
+    try { return { scope, value: await load(signal) }; }
+    catch (error) { throw new ScopedQueryError(scope, error); }
+  }, [scope, ...dependencies]);
+  return {
+    data: result.data?.scope === scope ? result.data.value : undefined,
+    error: result.error instanceof ScopedQueryError && result.error.scope === scope ? result.error.error : undefined,
+    reload: result.reload,
+  };
+}
+
 export function filterUrl(base: string, values: Record<string, string | number>) {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(values))

@@ -55,6 +55,7 @@ internal static class Composition
         AddDependency<IRetakeAuthorization>("Review", client => new HttpRetakeAuthorization(client));
         services.AddSingleton<RetakeAdmission>();
         services.AddSingleton<RetakeUpload>();
+        services.AddSingleton<CancelRetakeUpload>();
         if(objects is not null && builder.Configuration.GetValue("Workflows:Enabled",true))
         {
             services.AddSingleton<IEventPublisher>(provider=>new ReviewDelivery(provider.GetRequiredKeyedService<HttpClient>("Review"),

@@ -42,9 +42,14 @@ public sealed class ReviewWorklistReader(PostgresDatabase database) : IReviewWor
                 SELECT snapshot FROM checks WHERE game_id=@game AND last_verdict_actor=@actor
                 ORDER BY last_verdict_at DESC,arrival_order DESC OFFSET @offset LIMIT @limit
                 """, ("@game", search.GameId), ("@actor", actorId), ("@offset", search.Offset), ("@limit", search.Limit + 1));
+            var appeals = new AppealRepository(db);
+            var activeAppeals = assignments.Select(AnswerCheck.Restore)
+                .Where(check => check.Stage == CheckStage.AppealChecking)
+                .Select(check => AppealView.From(appeals.FindByCheck(check.Id)
+                    ?? throw new InvalidOperationException("Appeal case has no appeal."), check)).ToArray();
             return new ReviewerActivity(assignments.Select(c => CheckView.From(AnswerCheck.Restore(c))).ToArray(),
                 decisions.Take(search.Limit).Select(c => Summary(c, now)).ToArray(),
-                decisions.Count > search.Limit ? search.Offset + search.Limit : null);
+                decisions.Count > search.Limit ? search.Offset + search.Limit : null, activeAppeals);
         }, ct);
 
     private Task<T> Read<T>(Func<DatabaseScope, T> query, CancellationToken ct) =>

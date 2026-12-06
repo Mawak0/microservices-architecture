@@ -293,3 +293,24 @@ it('replays a missing operation with the identical original key and photo even w
   expect(new Headers(server.mock.calls[1][1]?.headers).get('Idempotency-Key')).toBe(job.key);
   await expect(json(new Response('offline-proxy', { status: 502 }))).rejects.toMatchObject({ status: 502, code: 'REQUEST_FAILED' });
 });
+
+it('allows only one pending disposition per lease across tabs', async () => {
+  const factory = new IDBFactory();
+  const first = new OutboxStore(factory), second = new OutboxStore(factory);
+  const assignment = { ...job, service: 'review' as const, key: 'verdict', path: '/checks/c/verdict', token: 'lease', body: { verdict: 'correct' } };
+  const results = await Promise.allSettled([first.create(assignment),
+    second.create({ ...assignment, key: 'release', path: '/checks/c/release', body: undefined })]);
+  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+  expect(results.find(result => result.status === 'rejected')).toMatchObject({ reason: { code: 'ASSIGNMENT_ACTION_PENDING' } });
+  expect(await first.list(job.actorId)).toHaveLength(1);
+});
+
+it.each([401, 409])('invalidates the whole session after status %i and retains queued data', async status => {
+  const send = vi.fn<typeof fetch>().mockResolvedValueOnce(response({ code: 'SESSION_CHANGED' }, { status }));
+  const expired = vi.fn();
+  const api = new StaffApi(job.actorId, send, undefined, expired);
+  expect(await advance(job, api.forGame(job.gameId))).toEqual(job);
+  expect(expired).toHaveBeenCalledTimes(1);
+  expect(await advance(job, api)).toEqual(job);
+  expect(send).toHaveBeenCalledTimes(1);
+});

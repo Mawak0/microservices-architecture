@@ -22,6 +22,8 @@ jobs:
         run: docker compose -f deploy/compose.yml --env-file deploy/.env up -d --build --wait --wait-timeout 180
       - run: npm ci
         working-directory: demo
+      - name: Verify demonstration event persistence
+        run: node --test demo/persistence.test.mjs
       - name: Exercise the three real services
         run: node demo/smoke.mjs
       - name: Record durable identities and objects
