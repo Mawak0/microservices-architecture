@@ -28,3 +28,6 @@ PRIMARY KEY(scope,key));
 CREATE TABLE IF NOT EXISTS outbox (
 event_id TEXT PRIMARY KEY, message_json TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY);
 CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(delivered);
+
+ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
+ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS storage_failures INTEGER NOT NULL DEFAULT 0;
