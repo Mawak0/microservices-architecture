@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import QRCode from 'qrcode';
+import { postReceipt } from './receipt-request.mjs';
 await mkdir(new URL('../.demo-data/',import.meta.url),{recursive:true});
 const base='http://127.0.0.1:19180',file=new URL('../.demo-data/delivery-proof.json',import.meta.url);
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -21,8 +22,17 @@ if(mode==='prepare') {
   const proof=JSON.parse(await readFile(file,'utf8'));
   if(mode==='submit') {
     const png=Buffer.from((await QRCode.toDataURL(proof.blank.qrToken)).split(',')[1],'base64');
-    const response=await call('/api/intake/receipts','POST',{qrToken:proof.blank.qrToken,imageBase64:png.toString('base64'),imageMediaType:'image/png',legibilityConfirmed:true},'observer');
-    proof.receipt=response.data;proof.operation=response.operation;proof.imageHash=hash(png);
+    let operation;
+    const response=await postReceipt(base+'/api/intake/receipts',{
+      qrToken:proof.blank.qrToken,imageBase64:png.toString('base64'),imageMediaType:'image/png',legibilityConfirmed:true
+    },{onSaved:headers=>{
+      operation=headers.get('Operation-Id');
+      assert.ok(operation);
+      assert.equal(headers.get('Operation-Location'),'/api/intake/operations/'+operation);
+    }});
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('Operation-Id'),operation);
+    proof.receipt=await response.json();proof.operation=operation;proof.imageHash=hash(png);
     assert.equal((await api('intake','/operations/'+proof.operation)).status,'AwaitingCheckpoint');
     assert.equal((await api('intake','/receipts/'+proof.receipt.id)).id,proof.receipt.id);
     await writeFile(file,JSON.stringify(proof));
