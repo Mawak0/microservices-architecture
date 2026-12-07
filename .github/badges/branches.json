@@ -1,8 +1,8 @@
 {
   "feature/durable-sagas": {
     "branch": "feature/durable-sagas",
-    "covered": 3062,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
+    "covered": 3064,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
     "sha": "90a3d97d73a56e2e942a82bdd82dcfef7d10dcf5",
     "status": "ok",
     "total": 3217
@@ -10,72 +10,72 @@
   "feature/integrated-storage-stand": {
     "branch": "feature/integrated-storage-stand",
     "covered": 3096,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
     "sha": "88e3c1be737781b25205cf132555eb3f4653d61b",
     "status": "ok",
     "total": 3258
   },
   "feature/postgres-storage": {
     "branch": "feature/postgres-storage",
-    "covered": 2382,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
+    "covered": 2387,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
     "sha": "061b4373e198810ea599f7793f31ed0078b1c295",
     "status": "ok",
     "total": 2514
   },
   "feature/s3-storage": {
     "branch": "feature/s3-storage",
-    "covered": 2519,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
+    "covered": 2524,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
     "sha": "18edc9357f7fd2b75061823cdf647ffe311a24c2",
     "status": "ok",
     "total": 2663
   },
   "feature/staff-api-cache": {
     "branch": "feature/staff-api-cache",
-    "covered": 3375,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
+    "covered": 3371,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
     "sha": "732ce8e73e777f675f19e3b2b91b7e825ae39a34",
     "status": "ok",
     "total": 3545
   },
   "feature/staff-cabinet": {
     "branch": "feature/staff-cabinet",
-    "covered": 3795,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
-    "sha": "6e87c192783d74c5fb4a1f13b130721df026817b",
+    "covered": 3794,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
+    "sha": "cd81c55a2ba23778f10bf72857f04efd1491128f",
     "status": "ok",
     "total": 4005
   },
   "feature/staff-observer": {
     "branch": "feature/staff-observer",
     "covered": 3820,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
-    "sha": "324adc2e30fc647cfe5d1516a86e241366ecfcd5",
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
+    "sha": "074d123cd23d23b012372199d290fa4ee32833fc",
     "status": "ok",
     "total": 4033
   },
   "feature/staff-retakes": {
     "branch": "feature/staff-retakes",
-    "covered": 3792,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
+    "covered": 3794,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
     "sha": "4b51da639ea338e9aa159e9eaceab50361084ee4",
     "status": "ok",
     "total": 4005
   },
   "feature/staff-reviewer": {
     "branch": "feature/staff-reviewer",
-    "covered": 4094,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
-    "sha": "11e5a00e00fcb9fa784b83e6547011a797a91bfe",
+    "covered": 4090,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
+    "sha": "bbe821ff7cf1f242e69a405174192d34e381944b",
     "status": "ok",
     "total": 4300
   },
   "main": {
     "branch": "main",
     "covered": 2463,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47754773251",
-    "sha": "0d119ae759e316aeb7fa2135899dc459321351aa",
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/47758412134",
+    "sha": "78a7d82e39e57ab5cde717329df5ae72899ad188",
     "status": "ok",
     "total": 2593
   }
