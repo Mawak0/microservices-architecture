@@ -8,7 +8,7 @@ export async function postReceipt(url, body, { role = 'observer', key = randomUU
   const payload = JSON.stringify(body);
   while (Date.now() < deadline) {
     const response = await fetch(url, { method: 'POST', headers, body: payload,
-      signal: AbortSignal.timeout(deadline - Date.now()) });
+      signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
     if (response.status !== 202) return response;
     if (onSaved) {
       onSaved(response.headers);
