@@ -3,7 +3,7 @@ using Olympiad.Materials.Domain;
 
 namespace Olympiad.Materials.Application;
 
-public sealed class ProcessPrintJobs(IMaterialsTransactions transactions, IPdfRenderer renderer, IClock clock)
+public sealed class ProcessPrintJobs(IMaterialsTransactions transactions, IPdfRenderer renderer, IClock clock, IPrintArtifactStorage artifacts)
 {
     public async Task<bool> ExecuteNextAsync(CancellationToken cancellationToken)
     {
@@ -19,25 +19,47 @@ public sealed class ProcessPrintJobs(IMaterialsTransactions transactions, IPdfRe
         byte[] bytes;
         try { bytes = await renderer.RenderAsync(job.Snapshot, cancellationToken); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (AnswerSheetOverflowException exception)
+        {
+            await FailOwnedAsync(job.Id, token, new("PDF_ANSWER_SHEET_OVERFLOW", exception.Message), cancellationToken);
+            return true;
+        }
         catch (Exception exception)
+        {
+            await FailOwnedAsync(job.Id, token,
+                new("PDF_RENDER_FAILED", $"PDF rendering failed: {exception.GetType().Name}"), cancellationToken);
+            return true;
+        }
+        // Upload outside the local database transaction. A stale worker gets its own immutable object key.
+        PrintArtifact artifact;
+        try { artifact = await artifacts.SaveAsync(job.Id, token, bytes, cancellationToken); }
+        catch (DependencyUnavailableException)
         {
             await transactions.ExecuteAsync(async (s, ct) =>
             {
                 var current = await s.PrintJobs.FindAsync(job.Id, ct) ?? throw new InvalidOperationException("Missing print job.");
-                if (current.ProcessingToken != token) return false;
-                current.Fail(token, new("PDF_RENDER_FAILED", $"PDF rendering failed: {exception.GetType().Name}"));
-                await s.PrintJobs.SaveAsync(current, ct); return true;
+                if (!current.RetryStorage(token, await clock.UtcNowAsync(ct))) return false;
+                await s.PrintJobs.SaveAsync(current, ct);
+                return true;
             }, cancellationToken);
             return true;
         }
-        var completedAt = await clock.UtcNowAsync(cancellationToken);
+        catch (ArgumentException)
+        {
+            // SaveAsync rejected the artifact itself, not the availability of storage.
+            // Repeating the same rendering/upload cannot repair an invalid payload.
+            await FailOwnedAsync(job.Id, token,
+                new("PDF_ARTIFACT_INVALID", "The rendered PDF violates storage validation constraints."), cancellationToken);
+            return true;
+        }
         await transactions.ExecuteAsync(async (s, ct) =>
         {
             var current = await s.PrintJobs.FindAsync(job.Id, ct) ?? throw new InvalidOperationException("Missing print job.");
-            if (current.ProcessingToken != token) return false;
+            var completedAt = await clock.UtcNowAsync(ct);
+            if (!current.OwnsLease(token, completedAt)) return false;
             var artifactUrl = $"/print-jobs/{job.Id}/artifact";
-            current.Complete(token, artifactUrl);
-            await s.PrintJobs.StoreArtifactAsync(job.Id, bytes, ct);
+            current.Complete(token, completedAt, artifactUrl);
+            await s.PrintJobs.StoreArtifactAsync(job.Id, artifact, ct);
             await s.PrintJobs.SaveAsync(current, ct);
             await s.Outbox.AddAsync(new(Guid.NewGuid().ToString(), "PrintPdfPrepared", completedAt, current.Id,
                 current.GameId, current.TeamId, PrintJobId: current.Id, ArtifactUrl: artifactUrl, TemplateKey: current.Snapshot.Template.Key), ct);
@@ -45,6 +67,17 @@ public sealed class ProcessPrintJobs(IMaterialsTransactions transactions, IPdfRe
         }, cancellationToken);
         return true;
     }
+
+    private Task<bool> FailOwnedAsync(string jobId, string token, PrintFailure failure, CancellationToken cancellationToken) =>
+        transactions.ExecuteAsync(async (s, ct) =>
+        {
+            var current = await s.PrintJobs.FindAsync(jobId, ct) ?? throw new InvalidOperationException("Missing print job.");
+            var failedAt = await clock.UtcNowAsync(ct);
+            if (!current.OwnsLease(token, failedAt)) return false;
+            current.Fail(token, failedAt, failure);
+            await s.PrintJobs.SaveAsync(current, ct);
+            return true;
+        }, cancellationToken);
 }
 
 public sealed class PublishOutbox(IMaterialsTransactions transactions, IEventPublisher publisher)
