@@ -21,7 +21,7 @@ const roots = Object.fromEntries(services.map(name => {
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'olympiad-integration-'));
 const fixture = createFixtureServer();
 const children = new Map(), logs = new Map(), urls = {};
-const images = new Map(), printedImages = new Map();
+const images = new Map(), printedImages = new Map(), abandonedImages = new Set();
 let fixtureUrl, bridgeUrl, gameDependencyUnavailable = false;
 
 async function listen(server) {
@@ -75,13 +75,26 @@ const bridge = http.createServer(async (req, res) => {
       // Independent test object store: actual material IDs are not fixture blank IDs.
       const image = JSON.parse(bytes.toString());
       assert.ok(image.receiptId && image.blankId && image.dataBase64 && image.mediaType);
+      if (abandonedImages.has(image.receiptId)) { res.writeHead(409); res.end(); return; }
       const filename = Buffer.from(image.receiptId).toString('base64url');
+      const target = path.join(temp, 'images', filename);
       const storedBytes = Buffer.from(image.dataBase64, 'base64');
       await fs.mkdir(path.join(temp, 'images'), { recursive: true });
-      await fs.writeFile(path.join(temp, 'images', filename), storedBytes);
+      await fs.writeFile(target, storedBytes);
+      if (abandonedImages.has(image.receiptId)) {
+        await fs.rm(target, { force: true });
+        res.writeHead(409); res.end(); return;
+      }
       images.set(image.receiptId, { bytes: storedBytes, mediaType: image.mediaType });
       res.writeHead(201, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ imageRef: `${bridgeUrl}/images/${encodeURIComponent(image.receiptId)}` })); return;
+    }
+    if (route.startsWith('/images/') && req.method === 'DELETE') {
+      const id = decodeURIComponent(route.slice('/images/'.length));
+      abandonedImages.add(id);
+      images.delete(id);
+      await fs.rm(path.join(temp, 'images', Buffer.from(id).toString('base64url')), { force: true });
+      res.writeHead(204); res.end(); return;
     }
     if (route.startsWith('/images/') && req.method === 'GET') {
       const image = images.get(decodeURIComponent(route.slice('/images/'.length)));
@@ -195,9 +208,13 @@ try {
 
   async function submit(blank, options = {}) {
     const image = printedImages.get(blank.id) ?? (await QRCode.toDataURL(blank.qrToken, { margin: 4, scale: 6 })).split(',')[1];
-    return api('intake', 'POST', '/receipts', {
+    const upload = await api('intake', 'POST', '/receipts', {
       qrToken: blank.qrToken, imageBase64: image, imageMediaType: 'image/png', legibilityConfirmed: true
     }, { role: 'observer', ...options });
+    if (upload.status !== 202) return upload;
+    const receipt = await eventually(() => api('intake', 'GET', `/receipts/${upload.data.id}`, undefined, { role: 'observer' }),
+      r => r.status === 200 && r.data.status !== 'pending');
+    return receipt.data.status === 'rejected' ? { status: receipt.data.error.status, data: receipt.data.error } : receipt;
   }
   async function checkFor(receipt) {
     const response = await eventually(() => api('review', 'GET', `/checks?gameId=${s.game.id}`, undefined, { role: 'checker' }),

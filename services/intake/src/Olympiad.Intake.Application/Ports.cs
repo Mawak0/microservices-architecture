@@ -74,6 +74,7 @@ public interface IIntakeTransaction
     ISessionRepository Sessions { get; }
     IReceiptRepository Receipts { get; }
     ISubmissionRepository Submissions { get; }
+    IReceiptUploadRepository Uploads { get; }
     IOperationRepository Operations { get; }
     IOutboxRepository Outbox { get; }
 }

@@ -29,6 +29,10 @@ public sealed class SqliteDatabase(string connectionString) : IIntakeUnitOfWork
                 media_type TEXT NOT NULL, scope TEXT NOT NULL, operation_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
                 worker_token TEXT NOT NULL, lease_until TEXT NOT NULL, UNIQUE(scope,operation_key));
             CREATE INDEX IF NOT EXISTS submissions_lease ON submissions(lease_until);
+            CREATE TABLE IF NOT EXISTS receipt_uploads(id TEXT PRIMARY KEY, received_at TEXT NOT NULL, scope TEXT NOT NULL,
+                operation_key TEXT NOT NULL, fingerprint TEXT NOT NULL, qr_token TEXT, image BLOB, media_type TEXT,
+                worker_token TEXT, lease_until TEXT, error_code TEXT, error_message TEXT, UNIQUE(scope,operation_key));
+            CREATE INDEX IF NOT EXISTS receipt_uploads_pending ON receipt_uploads(received_at,id) WHERE image IS NOT NULL;
             CREATE TABLE IF NOT EXISTS operations(scope TEXT NOT NULL, operation_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
                 result_json TEXT NOT NULL, PRIMARY KEY(scope,operation_key));
             CREATE TABLE IF NOT EXISTS outbox(event_id TEXT PRIMARY KEY, event_json TEXT NOT NULL, available_at TEXT NOT NULL,
@@ -56,6 +60,7 @@ public sealed class SqliteDatabase(string connectionString) : IIntakeUnitOfWork
         public ISessionRepository Sessions { get; } = new SessionRepository(scope);
         public IReceiptRepository Receipts { get; } = new ReceiptRepository(scope);
         public ISubmissionRepository Submissions { get; } = new SubmissionRepository(scope);
+        public IReceiptUploadRepository Uploads { get; } = new ReceiptUploadRepository(scope);
         public IOperationRepository Operations { get; } = new OperationRepository(scope);
         public IOutboxRepository Outbox { get; } = new OutboxRepository(scope);
     }

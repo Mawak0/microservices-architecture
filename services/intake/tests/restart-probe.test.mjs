@@ -4,7 +4,8 @@ import test from 'node:test';
 import { runRestartProbe } from '../scripts/restart-probe.mjs';
 
 test('Restart probe expires a persisted delivery lease using fixture time, not wall-clock waiting', async t => {
-  const accepted = { id: 'accepted-answer', gameId: 'game' };
+  const accepted = { id: 'accepted-answer', gameId: 'game', blankId: 'blank' };
+  const upload = { id: accepted.id, status: 'pending', receivedAt: '2026-10-14T00:00:00Z' };
   let submitted = false, restarted = false, sinkAvailable = true, elapsed = 0;
   const deliveries = [];
   const server = createServer(async (request, response) => {
@@ -13,7 +14,7 @@ test('Restart probe expires a persisted delivery lease using fixture time, not w
     let status = 200, result = {};
     const path = new URL(request.url, 'http://fixture').pathname;
     if (path === '/__test/scenarios') {
-      status = 201; result = { game: { id: 'game', admissionVersion: 1 }, teamId: 'team', qrTokens: ['qr'], blankImages: ['png'] };
+      status = 201; result = { game: { id: 'game', admissionVersion: 1 }, teamId: 'team', blankIds: ['blank'], qrTokens: ['qr'], blankImages: ['png'] };
     } else if (path === '/__test/event-sink') {
       sinkAvailable = body.available;
     } else if (path === '/__test/clock/advance') {
@@ -26,12 +27,13 @@ test('Restart probe expires a persisted delivery lease using fixture time, not w
       const identity = request.headers.authorization;
       if (!identity) { status = 401; result = { code: 'UNAUTHENTICATED' }; }
       else if (identity === 'Bearer test-checker') { status = 403; result = { code: 'FORBIDDEN' }; }
-      else if (submitted && request.headers['idempotency-key'] !== acceptedKey) { status = 409; result = { code: 'BLANK_ALREADY_ACCEPTED' }; }
+      else if (submitted && request.headers['idempotency-key'] !== acceptedKey) { status = 202; result = { ...upload, id: 'duplicate' }; }
       else {
-        status = submitted ? 200 : 201; result = accepted;
+        status = 202; result = upload;
         if (!submitted) { acceptedKey = request.headers['idempotency-key']; submitted = true; }
       }
     } else if (path === '/receipts/accepted-answer') result = accepted;
+    else if (path === '/receipts/duplicate') result = { id: 'duplicate', status: 'rejected', error: { code: 'BLANK_ALREADY_ACCEPTED' } };
     else if (path === '/intake-sessions/game') result = { receiptIds: submitted ? [accepted.id] : [] };
     else { status = 404; result = { unexpected: path }; }
     response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(result));

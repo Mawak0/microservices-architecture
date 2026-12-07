@@ -28,7 +28,7 @@ internal static class Endpoints
         }).WithMetadata(new RequiredRoles("integration"));
         app.MapGet("/intake-sessions/{gameId}", async (string gameId, HttpContext context, GetIntakeSession useCase) =>
             Results.Ok(await useCase.ExecuteAsync(gameId, context.RequestAborted))).WithMetadata(new RequiredRoles("observer", "integration"));
-        app.MapPost("/receipts", async (HttpContext context, AcceptBlank useCase) =>
+        app.MapPost("/receipts", async (HttpContext context, QueueReceiptUpload useCase) =>
         {
             var request = await ReadAsync<BlankRequest>(context);
             if (request.QrToken is null || request.ImageBase64 is null || request.ImageMediaType is null)
@@ -38,10 +38,21 @@ internal static class Endpoints
             catch (FormatException) { throw new IntakeException(IntakeError.InvalidImage, "Image is not valid base64."); }
             var result = await useCase.ExecuteAsync(new(request.QrToken, image, request.ImageMediaType, request.LegibilityConfirmed),
                 Identity(context, request), context.RequestAborted);
-            return Results.Json(ReceiptResponse.From(result.Receipt), statusCode: result.Replayed ? 200 : 201);
+            if (result.Accepted is { } accepted) return Results.Ok(ReceiptResponse.From(accepted));
+            var upload = result.Upload!;
+            return Results.Accepted($"/receipts/{upload.Id}", UploadResponse.Pending(upload));
         }).WithMetadata(new RequiredRoles("observer"));
-        app.MapGet("/receipts/{id}", async (string id, HttpContext context, GetReceipt useCase) =>
-            Results.Ok(ReceiptResponse.From(await useCase.ExecuteAsync(id, context.RequestAborted))))
+        app.MapGet("/receipts/{id}", async (string id, HttpContext context, QueueReceiptUpload useCase) =>
+        {
+            var actor = (Actor)context.Items[typeof(Actor)]!;
+            var result = await useCase.GetAsync(id, $"{actor.UserId}:POST:/receipts",
+                actor.Roles.Contains("admin") || actor.Roles.Contains("integration"), context.RequestAborted);
+            if (result.Accepted is { } accepted) return Results.Ok(ReceiptResponse.From(accepted));
+            var upload = result.Upload!;
+            if (upload.Rejection is not { } rejected) return Results.Ok(UploadResponse.Pending(upload));
+            var (httpStatus, code) = Errors.Map(rejected.Error);
+            return Results.Ok(new { upload.Id, upload.ReceivedAt, status = "rejected", error = new { status = httpStatus, code, rejected.Message } });
+        })
             .WithMetadata(new RequiredRoles("observer", "checker", "integration"));
     }
     private static async Task<T> ReadAsync<T>(HttpContext context) => await JsonSerializer.DeserializeAsync<T>(context.Request.Body, InputJson, context.RequestAborted)
@@ -64,6 +75,10 @@ internal static class Endpoints
         public required string ImageBase64 { get; init; }
         public required string ImageMediaType { get; init; }
         public required bool LegibilityConfirmed { get; init; }
+    }
+    private sealed record UploadResponse(string Id, DateTimeOffset ReceivedAt, string Status)
+    {
+        public static UploadResponse Pending(UploadReceipt upload) => new(upload.Id, upload.ReceivedAt, "pending");
     }
     private sealed record ReceiptResponse(string Id, string BlankId, string GameId, int AdmissionVersion,
         string TeamId, string ImageRef, DateTimeOffset AcceptedAt, string TaskId, string TaskNumber)

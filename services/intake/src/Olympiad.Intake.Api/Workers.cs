@@ -29,3 +29,19 @@ internal sealed class SubmissionRecoveryWorker(RecoverPendingSubmission recovery
         }
     }
 }
+
+internal sealed class ReceiptUploadWorker(ProcessReceiptUpload processor, ILogger<ReceiptUploadWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        // Decoding is synchronous CPU work. Let host startup finish independently.
+        await Task.Yield();
+        while (!ct.IsCancellationRequested)
+        {
+            try { if (await processor.ExecuteAsync(ct)) continue; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception exception) { logger.LogWarning(exception, "Saved receipt upload will be retried."); }
+            await Task.Delay(100, ct);
+        }
+    }
+}

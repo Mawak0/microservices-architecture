@@ -151,7 +151,7 @@
           "admin",
           "observer"
         ],
-        "description": "Сервер декодирует QR из полученного imageBase64, сравнивает с qrToken, проверяет подлинность в реестре и отсутствие дубликата. Нечитаемый/отсутствующий QR — 422 QR_UNREADABLE; несовпадение — 422 QR_MISMATCH; неподлинный — 422 INVALID_QR. До успешной проверки нет квитанции или ReceiptAccepted. 201 только после надёжного сохранения именно проверенного снимка и факта приёма.",
+        "description": "После сохранения снимка и задания возвращает 202 и адрес квитанции в Location. Повтор с тем же ключом и телом возвращает ту же квитанцию. Сервер распознаёт QR и проверяет допуск в фоне.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -169,17 +169,7 @@
         },
         "responses": {
           "200": {
-            "description": "Повтор того же запроса",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Receipt"
-                }
-              }
-            }
-          },
-          "201": {
-            "description": "Ответ принят",
+            "description": "Повтор операции, принятой до перехода на асинхронный приём",
             "content": {
               "application/json": {
                 "schema": {
@@ -190,6 +180,24 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "202": {
+            "description": "Снимок и задание сохранены",
+            "headers": {
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingReceipt"
+                }
+              }
+            }
           }
         }
       }
@@ -216,11 +224,21 @@
         ],
         "responses": {
           "200": {
-            "description": "Сохранённая квитанция",
+            "description": "Состояние загрузки или квитанция принятого ответа",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PendingReceipt"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RejectedReceipt"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Receipt"
+                    }
+                  ]
                 }
               }
             }
@@ -384,6 +402,68 @@
           "admissionVersion": {
             "type": "integer",
             "minimum": 1
+          }
+        }
+      },
+      "PendingReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "receivedAt",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "const": "pending"
+          }
+        }
+      },
+      "RejectedReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "receivedAt",
+          "status",
+          "error"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "const": "rejected"
+          },
+          "error": {
+            "type": "object",
+            "required": [
+              "status",
+              "code",
+              "message"
+            ],
+            "properties": {
+              "status": {
+                "type": "integer"
+              },
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
           }
         }
       }

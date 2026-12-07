@@ -9,6 +9,16 @@ export async function runRestartProbe({ serviceBase, fixtureBase, restart }) {
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10000) });
     return { status: response.status, body: await response.json() };
   }
+  async function settled(id) {
+    const deadline = Date.now() + 10000;
+    do {
+      const current = await send(serviceBase, 'GET', `/receipts/${id}`, undefined, 'test-system');
+      assert.equal(current.status, 200);
+      if (current.body.status !== 'pending') return current.body;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    } while (Date.now() < deadline);
+    assert.fail(`Receipt ${id} did not finish processing`);
+  }
   const fixture = (method, path, body) => send(fixtureBase, method, path, body);
   const created = await fixture('POST', '/__test/scenarios', {}); assert.equal(created.status, 201);
   const scenario = created.body;
@@ -18,8 +28,10 @@ export async function runRestartProbe({ serviceBase, fixtureBase, restart }) {
     imageMediaType: 'image/png', legibilityConfirmed: true };
   await fixture('PUT', '/__test/event-sink', { available: false });
   const key = randomUUID();
-  const accepted = await send(serviceBase, 'POST', '/receipts', command, 'test-observer', key);
-  assert.equal(accepted.status, 201);
+  const upload = await send(serviceBase, 'POST', '/receipts', command, 'test-observer', key);
+  assert.equal(upload.status, 202);
+  const accepted = await settled(upload.body.id);
+  assert.equal(accepted.blankId, scenario.blankIds[0]);
   const denied = await send(serviceBase, 'POST', '/receipts', command, 'test-checker', key);
   assert.equal(denied.status, 403); assert.equal(denied.body.code, 'FORBIDDEN');
   const anonymous = await send(serviceBase, 'POST', '/receipts', command, undefined, key);
@@ -29,14 +41,15 @@ export async function runRestartProbe({ serviceBase, fixtureBase, restart }) {
   // The persisted 30-second lease must expire before another worker can deliver it.
   // Advance the fixture clock instead of racing a 10-second wall-clock timeout.
   assert.equal((await fixture('POST', '/__test/clock/advance', { milliseconds: 31000 })).status, 200);
-  const saved = await send(serviceBase, 'GET', `/receipts/${accepted.body.id}`, undefined, 'test-system');
-  assert.equal(saved.status, 200); assert.deepEqual(saved.body, accepted.body);
+  assert.deepEqual(await settled(accepted.id), accepted);
   const replay = await send(serviceBase, 'POST', '/receipts', command, 'test-observer', key);
-  assert.equal(replay.status, 200); assert.deepEqual(replay.body, accepted.body);
+  assert.equal(replay.status, 202); assert.deepEqual(replay.body, upload.body);
   const duplicate = await send(serviceBase, 'POST', '/receipts', command, 'test-observer');
-  assert.equal(duplicate.status, 409); assert.equal(duplicate.body.code, 'BLANK_ALREADY_ACCEPTED');
+  assert.equal(duplicate.status, 202);
+  const rejected = await settled(duplicate.body.id);
+  assert.equal(rejected.status, 'rejected'); assert.equal(rejected.error.code, 'BLANK_ALREADY_ACCEPTED');
   const session = await send(serviceBase, 'GET', `/intake-sessions/${scenario.game.id}`, undefined, 'test-admin');
-  assert.deepEqual(session.body.receiptIds, [accepted.body.id]);
+  assert.deepEqual(session.body.receiptIds, [accepted.id]);
   await fixture('PUT', '/__test/event-sink', { available: true });
   let published;
   const deadline = Date.now() + 10000;
@@ -45,6 +58,6 @@ export async function runRestartProbe({ serviceBase, fixtureBase, restart }) {
     if (published.length) break;
     await new Promise(resolve => setTimeout(resolve, 100));
   } while (Date.now() < deadline);
-  assert.equal(published.length, 1); assert.equal(published[0].data.receiptId, accepted.body.id);
+  assert.equal(published.length, 1); assert.equal(published[0].data.receiptId, accepted.id);
   process.stdout.write('Runtime restart probe passed: authorization, durable receipt, duplicate, idempotency and pending outbox.\n');
 }

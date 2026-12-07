@@ -2,7 +2,18 @@ using Olympiad.Intake.Domain;
 
 namespace Olympiad.Intake.Application;
 
-public sealed record SubmitBlank(string QrToken, ReadOnlyMemory<byte> Image, string ImageMediaType, bool LegibilityConfirmed);
+public sealed record SubmitBlank(string QrToken, ReadOnlyMemory<byte> Image, string ImageMediaType, bool LegibilityConfirmed)
+{
+    public void Validate(ImageLimits limits)
+    {
+        if (!LegibilityConfirmed)
+            throw new IntakeException(IntakeError.LegibilityNotConfirmed, "The observer must confirm image legibility.");
+        if (string.IsNullOrWhiteSpace(QrToken) || ImageMediaType is not ("image/png" or "image/jpeg"))
+            throw new IntakeException(IntakeError.ValidationError, "A QR token and supported image media type are required.");
+        if (Image.Length == 0 || Image.Length > limits.MaximumBytes)
+            throw new IntakeException(IntakeError.InvalidImage, "Image exceeds the configured byte limit or is empty.");
+    }
+}
 public sealed record AcceptedBlank(Receipt Receipt, bool Replayed);
 public sealed record ImageLimits(int MaximumBytes = 15 * 1024 * 1024);
 
@@ -11,17 +22,15 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
     SubmissionFinalizer finalizer, IClock clock, ImageLimits limits)
 {
 
-    public async Task<AcceptedBlank> ExecuteAsync(SubmitBlank command, OperationIdentity operation, CancellationToken ct)
+    public async Task<AcceptedBlank> ExecuteAsync(SubmitBlank command, OperationIdentity operation, CancellationToken ct, string? queuedReceiptId = null)
     {
         var replay = await ReplayAsync(operation, ct);
         if (replay is not null) return new(replay, true);
-        if (!command.LegibilityConfirmed)
-            throw new IntakeException(IntakeError.LegibilityNotConfirmed, "The observer must confirm image legibility.");
-        if (string.IsNullOrWhiteSpace(command.QrToken) || command.ImageMediaType is not ("image/png" or "image/jpeg"))
-            throw new IntakeException(IntakeError.ValidationError, "A QR token and supported image media type are required.");
+        command.Validate(limits);
+        if (queuedReceiptId is not null && await store.ExecuteAsync(
+            (tx, token) => tx.Submissions.FindForOperationAsync(operation, token), ct) is not null)
+            throw new IntakeException(IntakeError.IntakeBusy, "The verified upload will be resumed by its recovery worker.");
         var image = command.Image;
-        if (image.Length == 0 || image.Length > limits.MaximumBytes)
-            throw new IntakeException(IntakeError.InvalidImage, "Image exceeds the configured byte limit or is empty.");
         var scanned = decoder.Decode(image, command.ImageMediaType);
         if (!string.Equals(scanned, command.QrToken, StringComparison.Ordinal))
             throw new IntakeException(IntakeError.QrMismatch, "The image QR does not match the submitted token.");
@@ -30,7 +39,7 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
         (await teams.GetAsync(blank.TeamId, ct)).RequireEligible(blank);
         var now = await clock.NowAsync(ct);
         admission.RequireOpen(now);
-        var pending = new PendingSubmission(Guid.NewGuid().ToString(), blank, image, command.ImageMediaType,
+        var pending = new PendingSubmission(queuedReceiptId ?? Guid.NewGuid().ToString(), blank, image, command.ImageMediaType,
             operation, Guid.NewGuid().ToString(), now.AddSeconds(30));
         for (var attempt = 0; ; attempt++)
         {
@@ -57,13 +66,14 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
             if (result.Receipt is not null) return new(result.Receipt, true);
             if (result.WaitForOwner)
             {
-                if (attempt >= 400) throw new IntakeException(IntakeError.IntakeBusy, "The original upload is still pending; retry with the same key.");
+                if (queuedReceiptId is not null || attempt >= 400) throw new IntakeException(IntakeError.IntakeBusy, "The original upload is still pending; retry with the same key.");
                 await Task.Delay(50, ct); continue;
             }
             break;
         }
         try { return new(await finalizer.ExecuteAsync(pending, ct), false); }
-        catch (IntakeException exception) when (exception.Error == IntakeError.StorageUnavailable || SubmissionFinalizer.IsDefinitive(exception.Error))
+        catch (IntakeException exception) when (SubmissionFinalizer.IsDefinitive(exception.Error) ||
+            (queuedReceiptId is null && exception.Error == IntakeError.StorageUnavailable))
         {
             if (!await finalizer.AbandonAsync(pending, exception, CancellationToken.None))
                 throw new IntakeException(IntakeError.IntakeBusy, "Upload reservation ownership changed.");
