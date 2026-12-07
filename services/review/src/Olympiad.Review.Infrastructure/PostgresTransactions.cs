@@ -8,16 +8,18 @@ public sealed class NpgsqlTransactions(PostgresDatabase database) : ITransaction
     public Task<Outcome<T>?> Replay<T>(CommandIdentity identity, CancellationToken ct) =>
         Task.FromResult(database.Store.Run((connection, transaction) => Read<T>(new DatabaseScope(connection, transaction, ct), identity), ct));
     public Task<Outcome<T>> Run<T>(CommandIdentity? identity, Func<IReviewSession, Outcome<T>> action, CancellationToken ct) =>
-        Task.FromResult(database.Store.Run((connection, transaction) =>
+        RunAsync(identity, session => Task.FromResult(action(session)), ct);
+    public Task<Outcome<T>> RunAsync<T>(CommandIdentity? identity, Func<IReviewSession, Task<Outcome<T>>> action, CancellationToken ct) =>
+        database.Store.RunAsync(async (connection, transaction, token) =>
         {
-            var scope = new DatabaseScope(connection, transaction, ct);
+            var scope = new DatabaseScope(connection, transaction, token);
             if (identity is not null && Read<T>(scope, identity) is { } replay) return replay;
-            var result = action(new ReviewSession(scope));
+            var result = await action(new ReviewSession(scope));
             if (identity is not null) scope.Execute("INSERT INTO idempotency(actor_id,operation,key,fingerprint,result) VALUES(@actor,@operation,@key,@fingerprint,@result)",
                 ("@actor", identity.ActorId), ("@operation", identity.Operation), ("@key", identity.Key),
                 ("@fingerprint", identity.Fingerprint), ("@result", DatabaseScope.Serialize(result)));
             return result;
-        }, ct));
+        }, ct);
     private static Outcome<T>? Read<T>(DatabaseScope scope, CommandIdentity identity)
     {
         using var command = scope.Command("""
