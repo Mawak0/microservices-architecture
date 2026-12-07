@@ -320,13 +320,16 @@ public sealed class ApiTests
         Assert.Empty((await empty.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray());
 
         var body = app.Blank();
+        const string key = "journal-filter";
+        using var queued = await app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key);
+        Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
+        var operation = queued.Headers.GetValues("Operation-Id").Single();
         using var accepted = await Olympiad.Testing.DurableHttp.Settled(() =>
-            app.Send(client, HttpMethod.Post, "/receipts", body, "observer", "journal-filter"));
-        // A background worker may finish the original 202 before Settled repeats the same key.
-        // The repeat correctly returns 200 with the original receipt instead of creating another one.
-        Assert.Contains(accepted.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.OK });
+            app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Equal(operation, accepted.Headers.GetValues("Operation-Id").Single());
         var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
-        using var replay = await app.Send(client, HttpMethod.Post, "/receipts", body, "observer", "journal-filter");
+        using var replay = await app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key);
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal(id, (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString());
 
