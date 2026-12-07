@@ -35,8 +35,8 @@ internal sealed class DependencyHttp(HttpClient client)
     public async Task DeleteAsync(string path, CancellationToken ct)
     {
         using var response = await SendAsync(() => client.DeleteAsync(path, ct));
-        if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
-            throw new IntakeException(IntakeError.StorageUnavailable, "The abandoned image could not be removed.");
+        if (!response.IsSuccessStatusCode)
+            throw new IntakeException(IntakeError.StorageUnavailable, "The store did not confirm abandoned image removal.");
     }
     private static async Task<HttpResponseMessage> SendAsync(Func<Task<HttpResponseMessage>> send)
     {

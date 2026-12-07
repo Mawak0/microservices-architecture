@@ -413,7 +413,7 @@ public sealed class ApiTests
             {
                 var id = path.Split('/')[^1];
                 CleanupAttempted.TrySetResult(id);
-                if (!AllowCleanup) return new(HttpStatusCode.ServiceUnavailable);
+                if (!AllowCleanup) return new(HttpStatusCode.NotFound);
                 StoredImages.TryRemove(id, out _);
                 ImageDeleted.TrySetResult(id);
                 return new(HttpStatusCode.NoContent);
