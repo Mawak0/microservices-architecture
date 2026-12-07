@@ -320,9 +320,14 @@ public sealed class ApiTests
         Assert.Empty((await empty.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray());
 
         var body = app.Blank();
+        const string key = "journal-filter";
+        using var queued = await app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key);
+        Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
+        var operation = queued.Headers.GetValues("Operation-Id").Single();
         using var accepted = await Olympiad.Testing.DurableHttp.Settled(() =>
-            app.Send(client, HttpMethod.Post, "/receipts", body, "observer", "journal-filter"));
-        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+            app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Equal(operation, accepted.Headers.GetValues("Operation-Id").Single());
         var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
 
         using var updated = await Validate("observer", empty.Headers.ETag!.Tag);
