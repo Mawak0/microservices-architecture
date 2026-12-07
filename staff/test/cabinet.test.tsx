@@ -68,17 +68,22 @@ it('offers recovery when the catalog could not be read', async () => {
 
 it('refreshes accessible games when the cabinet regains focus', async () => {
   const actor = { id: 'revoked-game-user', roles: ['checker'] };
-  sessionStorage.setItem('staff-game:' + actor.id, 'g');
+  const preference = 'staff-game:' + actor.id;
+  sessionStorage.setItem(preference, 'g');
+  const listen = vi.spyOn(window, 'addEventListener');
   let available: unknown = directory;
   vi.stubGlobal('fetch', vi.fn(async (path: string) =>
     path === '/api/session' ? answer(actor) : answer(available)));
   render(<StaffApp areas={areas}/>);
   expect(await screen.findByText('Бонусы · проверка')).toBeDefined();
+  await waitFor(() => expect(listen).toHaveBeenCalledWith('focus', expect.any(Function)));
   available = { tournaments: [] };
-  fireEvent(window, new Event('focus'));
-  await waitFor(() => expect(screen.queryByText('Бонусы · проверка')).toBeNull());
-  expect(screen.queryByRole('option', { name: 'Бонусы' })).toBeNull();
-  expect(sessionStorage.getItem('staff-game:' + actor.id)).toBeNull();
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(screen.queryByText('Бонусы · проверка')).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Бонусы' })).toBeNull();
+    expect(sessionStorage.getItem(preference)).toBeNull();
+  });
 });
 
 it('retries a rejected retake with its saved image and a fresh command key only after confirmation', async () => {
