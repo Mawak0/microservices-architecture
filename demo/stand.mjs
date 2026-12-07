@@ -31,6 +31,7 @@ async function call(service,path,method='GET',body,role='system',extra={}){
  const start=Date.now(); let r;
  do {
   r=await fetch(serviceUrls[service]+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(25000)});
+  if (service === 'intake' && method === 'POST' && path === '/receipts') break;
   if(r.status!==202||!['Accepted','Running'].includes(r.headers.get('Operation-Status'))||Date.now()-start>30000)break;
   await r.arrayBuffer(); await new Promise(resolve=>setTimeout(resolve,100));
  }while(true);

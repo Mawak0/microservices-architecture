@@ -20,6 +20,12 @@ internal static class WorkflowConfiguration
                 ? await store.ExecuteAsync(async (session, ct) =>
                     (await session.Receipts.FindAsync(receiptId, ct))?.Blank.GameId, context.RequestAborted)
                 : OperationGame.FromRequest(context, body),
+            RunInBackground = path => path == "/receipts",
+            ValidateBeforeAccept = (context, body) =>
+            {
+                if (context.Request.Path == "/receipts")
+                    Endpoints.ValidateUpload(body, context.RequestServices.GetRequiredService<ImageLimits>());
+            },
             Checkpoint=path=>path=="/receipts"?"ReviewRegistered":
                 path.StartsWith("/receipts/",StringComparison.Ordinal) && path.EndsWith("/retakes",StringComparison.Ordinal)
                     ? "RetakeRegistered" : null,

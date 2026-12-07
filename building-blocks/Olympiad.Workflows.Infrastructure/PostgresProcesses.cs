@@ -27,16 +27,17 @@ public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
           status TEXT NOT NULL, attempt INTEGER NOT NULL, error TEXT, recorded_at TIMESTAMPTZ NOT NULL);
         """, ct);
 
-    public Task<ProcessSnapshot> AcceptAsync(Process process, CancellationToken ct) => database.RunAsync(async (connection, transaction, token) =>
+    public Task<ProcessSnapshot> AcceptAsync(Process process, CancellationToken ct, Action? validateNew = null) => database.RunAsync(async (connection, transaction, token) =>
     {
         var state = process.Snapshot;
+        bool inserted;
         await using (var insert = Command(connection, transaction, """
             INSERT INTO processes(id,actor_id,scope,operation_key,fingerprint,snapshot,status,created_at,next_attempt,expected_checkpoint)
             VALUES(@id,@actor,@scope,@key,@fingerprint,@snapshot,@status,@created,@next,@checkpoint)
             ON CONFLICT(actor_id,scope,operation_key) DO NOTHING
             """, ("id",state.Id),("actor",state.ActorId),("scope",state.Scope),("key",state.Key),("fingerprint",state.Fingerprint),
             ("snapshot",JsonSerializer.Serialize(state,Json)),("status",state.Status.ToString()),("created",state.CreatedAt), ("next",state.NextAttempt),("checkpoint",state.Checkpoint)))
-            await insert.ExecuteNonQueryAsync(token);
+            inserted = await insert.ExecuteNonQueryAsync(token) == 1;
         await using var read = Command(connection,transaction,"SELECT snapshot FROM processes WHERE actor_id=@actor AND scope=@scope AND operation_key=@key FOR UPDATE",
             ("actor",state.ActorId),("scope",state.Scope),("key",state.Key));
         var stored = JsonSerializer.Deserialize<ProcessSnapshot>((string)(await read.ExecuteScalarAsync(token))!,Json)!;
@@ -51,6 +52,7 @@ public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
                 ("snapshot", JsonSerializer.Serialize(stored, Json)), ("id", stored.Id));
             await bind.ExecuteNonQueryAsync(token);
         }
+        if (inserted) validateNew?.Invoke();
         return stored;
     }, ct);
 
