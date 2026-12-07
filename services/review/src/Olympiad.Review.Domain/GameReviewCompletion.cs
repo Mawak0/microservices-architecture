@@ -19,7 +19,9 @@ public sealed class GameReviewCompletion
     {
         Synchronize(currentVersion);
         if (version > currentVersion) throw new DomainFailure("ADMISSION_VERSION_MISMATCH");
-        if (version != currentVersion) return;
+        // The profile is obtained before entering the transaction. Another request
+        // may already have synchronized the completion to a newer admission.
+        if (version != currentVersion || version != state.AdmissionVersion) return;
         foreach (var receipt in receipts) Required.Text(receipt);
         if (receipts.Count != receipts.Distinct().Count())
             throw new DomainFailure("VALIDATION_ERROR", FailureKind.Validation);
@@ -32,8 +34,11 @@ public sealed class GameReviewCompletion
         IReadOnlyList<AnswerCheck> checks, IReadOnlyList<Appeal> appeals)
     {
         Synchronize(game.AdmissionVersion);
+        // A profile fetched before another request advanced the admission cannot describe that newer manifest.
+        if (state.AdmissionVersion != game.AdmissionVersion)
+            return new(game.Id, game.AdmissionVersion, false, false, [], [], [], game.AcceptingSubmissions(now));
         var missing = state.ReceiptIds?.Except(checks.Select(c => c.Receipt.Id)).ToArray() ?? [];
-        var pending = checks.Where(c => c.OriginalVerdict is null).Select(c => c.Id).ToArray();
+        var pending = checks.Where(c => c.Verdict is null || c.Retake is not null).Select(c => c.Id).ToArray();
         var pendingAppeals = appeals.Where(a => !a.Resolved).Select(a => a.Id).ToArray();
         var accepting = game.AcceptingSubmissions(now);
         var complete = state.AdmissionVersion == game.AdmissionVersion && state.ReceiptIds is not null && !accepting && missing.Length == 0 &&
