@@ -1,4 +1,5 @@
 import type { Actor, Directory, Service } from './types';
+import { ServerClock } from './server-clock';
 
 export type HttpMethod = 'POST' | 'PUT';
 export interface Command {
@@ -41,10 +42,23 @@ export function pendingOperation(response: Response) {
 }
 
 export type Requester = typeof fetch;
+
+function boundedSignal(milliseconds: number, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(milliseconds);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+function sessionHeaders(actorId?: string): HeadersInit | undefined {
+  return actorId === undefined ? undefined : { 'X-Staff-Actor': actorId };
+}
 export class StaffApi {
   constructor(readonly actorId: string, private readonly send: Requester = (input, options) => fetch(input, options),
     private readonly gameId?: string, private readonly onSessionExpired?: () => void,
-    private readonly session = { expired: false }) {}
+    private readonly session = { expired: false }, private readonly clock = new ServerClock()) {}
+
+  serverNow() { return this.clock.now(); }
+
+  get sessionExpired() { return this.session.expired; }
 
   invalidateSession() {
     if (!this.session.expired) {
@@ -53,10 +67,10 @@ export class StaffApi {
     }
   }
 
-  forGame(gameId: string) { return new StaffApi(this.actorId, this.send, gameId, this.onSessionExpired, this.session); }
+  forGame(gameId: string) { return new StaffApi(this.actorId, this.send, gameId, this.onSessionExpired, this.session, this.clock); }
 
   read<T>(service: Service, path: string, signal?: AbortSignal, gameId?: string) {
-    return this.request(service, path, { signal }, gameId).then(json<T>);
+    return this.request(service, path, { signal: boundedSignal(12_000, signal) }, gameId).then(json<T>);
   }
 
   async command<T>(spec: Command): Promise<T> {
@@ -84,7 +98,7 @@ export class StaffApi {
   }
 
   async artifact(service: Service, path: string, signal?: AbortSignal): Promise<Blob> {
-    const response = await this.request(service, path, { signal });
+    const response = await this.request(service, path, { signal: boundedSignal(30_000, signal) });
     if (!response.ok) await json(response);
     return response.blob();
   }
@@ -95,11 +109,14 @@ export class StaffApi {
     headers.set('X-Staff-Actor', this.actorId);
     if (gameId) headers.set('X-Staff-Game', gameId);
     const response = await this.send('/api/' + service + path, { ...init, headers });
+    if (response.ok && service === 'review') this.clock.observe(response.headers.get('Date'));
     if (response.status === 401 || (response.status === 409 &&
         (await response.clone().json().catch(() => undefined))?.code === 'SESSION_CHANGED')) this.invalidateSession();
     return response;
   }
 }
 
-export const getSession = () => fetch('/api/session', { signal: AbortSignal.timeout(8_000) }).then(json<Actor>);
-export const getDirectory = () => fetch('/api/context', { signal: AbortSignal.timeout(8_000) }).then(json<Directory>);
+export const getSession = (actorId?: string) =>
+  fetch('/api/session', { signal: AbortSignal.timeout(8_000), headers: sessionHeaders(actorId) }).then(json<Actor>);
+export const getDirectory = (actorId: string) =>
+  fetch('/api/context', { signal: AbortSignal.timeout(8_000), headers: sessionHeaders(actorId) }).then(json<Directory>);

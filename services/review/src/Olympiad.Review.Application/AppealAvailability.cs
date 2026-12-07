@@ -15,7 +15,13 @@ public sealed class AppealAvailability(ITransactions transactions, IGameProfiles
         {
             var check = s.Check(id);
             var remaining = s.Quotas.Get(gameId).Remaining;
-            try { eligibility.Require(game, check, now); }
+            try
+            {
+                RetakeActions.RequireMutable(s, gameId);
+                if (game.Status is "completed" or "published" or "finished")
+                    throw new DomainFailure("REVIEW_FINALIZED");
+                eligibility.Require(game, check, now);
+            }
             catch (DomainFailure failure) { return new(new(false, remaining, failure.Code)); }
 
             if (s.Appeals.Exists(gameId, check.Receipt.TeamId, check.Receipt.TaskId))

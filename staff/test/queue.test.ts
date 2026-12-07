@@ -262,7 +262,7 @@ it('does not erase a photo on an incomplete or malformed operation response', as
   const accepted = await advance(job, api);
   expect(accepted).toMatchObject({ state: 'accepted', operation: '/operations/pending', body: job.body });
   api.read.mockRejectedValueOnce(new ApiError(403, 'GAME_ACCESS_DENIED'));
-  expect(await advance(accepted, api)).toBe(accepted);
+  expect(await advance(accepted, api)).toEqual({ ...accepted, error: 'GAME_ACCESS_DENIED' });
   api.read.mockResolvedValueOnce({ status: 'Completed' });
   expect(await advance(accepted, api)).toBe(accepted);
   expect(await advance(accepted, api)).toMatchObject({ state: 'done', resultId: 'receipt-1', body: undefined });

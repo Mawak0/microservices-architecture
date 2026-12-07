@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Command } from '../api';
+import { ApiError, type Command } from '../api';
 import { pendingAssignment } from '../queue';
 import type { Workstation } from '../app';
 import { message } from '../messages';
 import { filterUrl, useQuery } from '../query';
 import { Photo } from './photo';
 import { pending, retakeCheckId, retakeJobs, RetakeConflicts } from './retake-request';
-import { availableAssignments, latestVerdict, nextWork, opposite, renewOrRelease, sameAssignment, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
+import { availableAssignments, completedActions, latestVerdict, nextWork, opposite, renewOrRelease, sameAssignment, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
 
 interface Counts { answers: number; appeals: number }
 interface PendingTransition { key: string; completedWork: string; lane: Lane }
@@ -21,12 +21,19 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   const [status, setStatus] = useState('');
   const [error, fail] = useState('');
   const [recentOffset, setRecentOffset] = useState(0);
+  const [leaseTick, setLeaseTick] = useState(0);
   const [transition, continueAfter] = useState<PendingTransition>();
   const action = useRef(false);
   const mounted = useRef(true);
   const next = useRef<Promise<Work | undefined> | undefined>(undefined);
   const handledRetakeConflicts = useRef(new Set<string>());
   const observedTransition = useRef<string>(undefined);
+  const serverNow = () => api.serverNow?.() ?? Date.now();
+  const leaseValid = (item: Work) => validLease(item, serverNow());
+  const completedStamp = work ? completedActions(work, jobs, game.id) : '[]';
+  const needsConfirmation = !!work && completedStamp !== (work.observedActions ?? '[]');
+  const currentWork = useRef(work);
+  currentWork.current = work;
 
   const activityPath = filterUrl('/checks/activity', { gameId: game.id, offset: recentOffset, limit: 12 });
   const activity = useQuery(signal => api.read<Activity>('review', activityPath, signal), [api, activityPath, online, jobs]);
@@ -39,7 +46,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
     const allJobs = await queue.list?.() ?? jobs;
     const results = await Promise.allSettled(games.map(async item => {
       const data = await api.read<Activity>('review', filterUrl('/checks/activity', { gameId: item.id, limit: 1 }), signal, item.id);
-      return [...availableAssignments(data, allJobs, 'checks'), ...availableAssignments(data, allJobs, 'appeals')]
+      return [...availableAssignments(data, allJobs, 'checks', serverNow()), ...availableAssignments(data, allJobs, 'appeals', serverNow())]
         .map(assigned => ({ game: item, assigned }));
     }));
     return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
@@ -48,18 +55,19 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   latestJobs.current = jobs;
 
   async function acquire(targetLane: Lane, exclude?: string) {
-    const [current, saved] = await Promise.all([
-      api.read<Activity>('review', filterUrl('/checks/activity', { gameId: game.id, limit: 1 }), AbortSignal.timeout(8_000)),
-      queue.list?.() ?? Promise.resolve(latestJobs.current),
-    ]);
-    const own = availableAssignments(current, saved, targetLane).find(item => item.id !== exclude);
+    // Read the recorded actions before asking the server for assignments. If
+    // an action completes during the request, its new stamp forces a recheck.
+    const saved = await queue.list?.() ?? latestJobs.current;
+    const current = await api.read<Activity>('review', filterUrl('/checks/activity', { gameId: game.id, limit: 1 }), AbortSignal.timeout(8_000));
+    const own = availableAssignments(current, saved, targetLane, serverNow()).find(item => item.id !== exclude);
     const item = own ? await withPhoto(api, own) : await nextWork(api, game.id, targetLane, exclude);
     const latest = await queue.list?.() ?? latestJobs.current;
-    return item && !latest.some(job => pendingAssignment(job, item.check.lease?.token)) ? item : undefined;
+    return item && leaseValid(item) && !latest.some(job => pendingAssignment(job, item.check.lease?.token))
+      ? { ...item, observedActions: completedActions(item, saved, game.id) } : undefined;
   }
 
   async function returnAssignment(item: Work, assignedGameId: string) {
-    if (!validLease(item)) return;
+    if (!leaseValid(item)) return;
     await queue.enqueue(assignedGameId, 'Возврат назначения · задача ' + item.check.taskNumber, {
       service: 'review', path: '/' + item.lane + '/' + encodeURIComponent(item.id) + '/release',
       token: item.check.lease?.token });
@@ -73,20 +81,70 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   }, []);
 
   useEffect(() => {
-    if (work?.lane === 'checks' && validLease(work) && online && !paused && !next.current) {
+    if (work?.lane === 'checks' && leaseValid(work) && !needsConfirmation && online && !paused && !next.current) {
       next.current = acquire(work.lane, work.id).catch(() => undefined);
     }
-  }, [api, game.id, work, online, paused]);
+  }, [api, game.id, work, online, paused, needsConfirmation]);
+
+  function clearAssignment(item: Work) {
+    if (!sameAssignment(currentWork.current, item)) return;
+    next.current = undefined;
+    show(undefined);
+    setReason('');
+    setDisagreement(false);
+    pause(false);
+    setStatus('Назначение изменилось. Получите актуальную карточку.');
+    counts.reload(); activity.reload(); assignments.reload();
+  }
+
+  // A completed job can be visible without its preceding pending snapshot.
+  // Its token has already been erased: verify the actual lease with the
+  // server instead of assuming that an old completed row invalidates a new card.
+  useEffect(() => {
+    if (!work || !needsConfirmation || !online || busy) return;
+    const expected = work;
+    let closed = false;
+    let timer: number | undefined;
+    const controller = new AbortController();
+    async function inspect() {
+      try {
+        const active = await api.read<Activity>('review', filterUrl('/checks/activity', { gameId: game.id, limit: 1 }),
+          AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]));
+        if (closed || !sameAssignment(currentWork.current, expected)) return;
+        const current = availableAssignments(active, latestJobs.current, expected.lane, serverNow())
+          .find(item => sameAssignment(expected, item));
+        if (!current) clearAssignment(expected);
+        else show(previous => sameAssignment(previous, expected)
+          ? { ...previous!, check: current.check, observedActions: completedStamp } : previous);
+      } catch {
+        if (!closed) timer = window.setTimeout(() => void inspect(), 1000);
+      }
+    }
+    void inspect();
+    return () => { closed = true; controller.abort(); if (timer !== undefined) clearTimeout(timer); };
+  }, [api, game.id, work, needsConfirmation, completedStamp, online, busy]);
 
   useEffect(() => {
-    if (!work || paused || !online) return;
+    if (!work || !leaseValid(work)) return;
+    const delay = Date.parse(work.check.lease!.expiresAt) - serverNow();
+    const timer = window.setTimeout(() => setLeaseTick(value => value + 1), Math.max(1, Math.min(delay, 2_147_483_647)));
+    return () => clearTimeout(timer);
+  }, [api, work, leaseTick]);
+
+  useEffect(() => {
+    if (!work || paused || !online || needsConfirmation) return;
     const timer = window.setInterval(() => {
-      if (!validLease(work) || action.current || latestJobs.current.some(job => pendingAssignment(job, work.check.lease?.token))) return;
+      if (!leaseValid(work) || action.current || latestJobs.current.some(job => pendingAssignment(job, work.check.lease?.token))) return;
       void renewOrRelease(api, work, 'renew').then(updated =>
-        show(current => sameAssignment(current, work) ? updated : current), problem => fail(message(problem)));
+        show(current => sameAssignment(current, work) ? { ...updated, observedActions: current?.observedActions } : current), problem => {
+          if (!sameAssignment(currentWork.current, work)) return;
+          if (problem instanceof ApiError && ['ASSIGNMENT_EXPIRED', 'STALE_ASSIGNMENT', 'CHECK_NOT_ASSIGNED_TO_YOU', 'NOT_FOUND'].includes(problem.code))
+            clearAssignment(work);
+          fail(message(problem));
+        });
     }, 20_000);
     return () => clearInterval(timer);
-  }, [api, work, paused, online]);
+  }, [api, work, paused, online, needsConfirmation]);
 
   async function run(operation: () => Promise<void>) {
     if (action.current) return;
@@ -191,7 +249,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   }, [api, busy, counts.reload, game.id, online, queue, result, transition]);
 
   function finish(verdict: Verdict | 'retake' | 'upheld' | 'corrected') {
-    if (!work || paused || !validLease(work) || action.current || jobs.some(job => pendingAssignment(job, work.check.lease?.token))) return;
+    if (!work || paused || !leaseValid(work) || needsConfirmation || action.current || jobs.some(job => pendingAssignment(job, work.check.lease?.token))) return;
     if (verdict !== 'retake' && !work.photo) return;
     if (work.lane === 'appeals' && verdict !== 'retake' && (!reason.trim() ||
       !window.confirm('Сохранить решение по апелляции?'))) return;
@@ -210,7 +268,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
       next.current = undefined;
       const prepared = await reserved;
       if (mounted.current) {
-        if (prepared && validLease(prepared) && !(await queue.list?.() ?? latestJobs.current).some(job => pendingAssignment(job, prepared.check.lease?.token))) show(prepared);
+        if (prepared && leaseValid(prepared) && !(await queue.list?.() ?? latestJobs.current).some(job => pendingAssignment(job, prepared.check.lease?.token))) show(prepared);
         else {
           show(undefined);
           continueAfter({ key: job.key, completedWork: work.id, lane: work.lane });
@@ -265,26 +323,27 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
         <section className="panel stack">
           <h2>Задача {work.check.taskNumber}</h2>
           <p>Эталон <strong>{work.check.referenceAnswer}</strong></p>
-          {!validLease(work) && <p role="alert">Срок назначения истёк.</p>}
+          {!leaseValid(work) && <p role="alert">Срок назначения истёк.</p>}
+          {needsConfirmation && <p role="status">Уточняем состояние назначения…</p>}
           {work.lane === 'checks' ? <div className="row">
-            <button className="correct" disabled={busy || paused || !work.photo || !validLease(work)} onClick={() => finish('correct')}>Верно · 1</button>
-            <button className="incorrect" disabled={busy || paused || !work.photo || !validLease(work)} onClick={() => finish('incorrect')}>Неправильно · 2</button>
+            <button className="correct" disabled={busy || paused || needsConfirmation || !work.photo || !leaseValid(work)} onClick={() => finish('correct')}>Верно · 1</button>
+            <button className="incorrect" disabled={busy || paused || needsConfirmation || !work.photo || !leaseValid(work)} onClick={() => finish('incorrect')}>Неправильно · 2</button>
           </div> : <>
             <p>Исходный вердикт <strong>{verdictText(work.check.originalVerdict)}</strong></p>
             <p>Последнее решение <strong>{verdictText(latestVerdict(work.check))}</strong></p>
             <p>{work.reason}</p>
             <label>Обоснование<textarea value={reason} onChange={e => setReason(e.target.value)}/></label>
             <label><input type="checkbox" checked={disagreement} onChange={e => setDisagreement(e.target.checked)}/>Исправить ошибку жюри</label>
-            <button disabled={!reason.trim() || !work.photo || busy || paused || !validLease(work)}
+            <button disabled={!reason.trim() || !work.photo || busy || paused || needsConfirmation || !leaseValid(work)}
               onClick={() => finish(disagreement ? 'corrected' : 'upheld')}>Сохранить решение</button>
           </>}
           <div className="row">
-            <button className="quiet" disabled={busy || paused || !validLease(work)} onClick={() => finish('retake')}>Плохое фото</button>
-            <button className="quiet" disabled={busy || !online} onClick={() => void run(async () => {
+            <button className="quiet" disabled={busy || paused || needsConfirmation || !leaseValid(work)} onClick={() => finish('retake')}>Плохое фото</button>
+            <button className="quiet" disabled={busy || !online || needsConfirmation} onClick={() => void run(async () => {
               await returnAssignment(work, game.id);
               const prepared = await next.current;
               next.current = undefined;
-              if (prepared && validLease(prepared)) await returnAssignment(prepared, game.id);
+              if (prepared && leaseValid(prepared)) await returnAssignment(prepared, game.id);
               pause(false); show(undefined); counts.reload();
             })}>Вернуть задание</button>
           </div>

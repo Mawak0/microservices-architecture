@@ -11,12 +11,12 @@ export interface Check {
   lease?: Lease; history?: { verdict: Verdict; actorId: string; recordedAt: string; reason?: string }[];
 }
 export interface Appeal { id: string; check: Check; reason?: string }
-export interface Work { check: Check; id: string; lane: Lane; reason?: string; photo?: Blob }
+export interface Work { check: Check; id: string; lane: Lane; reason?: string; photo?: Blob; observedActions?: string }
 export interface Activity { assignments: Check[]; decisions: Check[]; nextOffset: number | null; activeAppeals?: Appeal[] }
 export const verdictText = (value?: Verdict) => value === 'correct' ? 'Верно' : value === 'incorrect' ? 'Неправильно' : 'Ожидает';
 export const opposite = (value?: Verdict): Verdict => value === 'correct' ? 'incorrect' : 'correct';
 export const latestVerdict = (check: Check) => check.verdict ?? check.history?.at(-1)?.verdict ?? check.originalVerdict;
-export const validLease = (work: Work) => !!work.check.lease && Date.parse(work.check.lease.expiresAt) > Date.now();
+export const validLease = (work: Work, now = Date.now()) => !!work.check.lease && Date.parse(work.check.lease.expiresAt) > now;
 export const sameAssignment = (current: Work | undefined, work: Work) => current?.id === work.id &&
   current.lane === work.lane && current.check.id === work.check.id &&
   current.check.lease?.token === work.check.lease?.token && current.check.imageVersion === work.check.imageVersion;
@@ -59,9 +59,21 @@ export async function renewOrRelease(api: StaffClient, work: Work, action: 'rene
 
 /** Reuse the actor's live assignments, including appeals, before acquiring more.
  * A saved disposition owns its lease until the server acknowledges or rejects it. */
-export function availableAssignments(activity: Activity | undefined, jobs: Job[], lane: Lane): Work[] {
+export function availableAssignments(activity: Activity | undefined, jobs: Job[], lane: Lane, now = Date.now()): Work[] {
   const candidates: Work[] = lane === 'checks'
     ? (activity?.assignments ?? []).filter(check => check.status === 'checking').map(check => ({ id: check.id, lane, check }))
     : (activity?.activeAppeals ?? []).map(appeal => ({ ...appeal, lane }));
-  return candidates.filter(work => validLease(work) && !jobs.some(job => pendingAssignment(job, work.check.lease?.token)));
+  return candidates.filter(work => validLease(work, now) && !jobs.some(job => pendingAssignment(job, work.check.lease?.token)));
+}
+
+/** Completed outbox rows intentionally no longer carry the token. A changed
+ * set of such actions is evidence to recheck this exact assignment, not proof
+ * of invalidity: a later assignment may have the same check ID. */
+export function completedActions(work: Work, jobs: Job[], gameId: string): string {
+  const check = '/checks/' + work.check.id;
+  const appeal = '/appeals/' + work.id;
+  return JSON.stringify(jobs.filter(job => job.gameId === gameId && job.service === 'review' && job.state === 'done' &&
+    ([check + '/verdict', check + '/release', check + '/retakes', check + '/corrections'].includes(job.path) ||
+      work.lane === 'appeals' && [appeal + '/resolve', appeal + '/release'].includes(job.path)))
+    .map(job => job.key).sort());
 }

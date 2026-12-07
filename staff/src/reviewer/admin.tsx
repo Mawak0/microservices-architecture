@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Command } from '../api';
 import type { Workstation } from '../app';
 import { message } from '../messages';
-import { filterUrl, useQuery } from '../query';
+import { filterUrl, useQuery, useScopedQuery } from '../query';
 import type { Job } from '../queue';
 import type { Page } from '../types';
 import { Subjects } from '../observer/lookup';
@@ -29,14 +29,15 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
   const selectionRef = useRef(0);
   const sending = useRef(false);
   const [localRetakes, setLocalRetakes] = useState<Job[]>([]);
+  const [reconciled, setReconciled] = useState(0);
   const retakeActions = retakeJobs(jobs, game.id);
   const jobStamp = (items: Job[]) => JSON.stringify(items.map(job => [job.key, job.state, job.error]));
-  const retakeScope = JSON.stringify([game.id, retakeOffset, jobStamp(retakeActions)]);
-  const selectedScope = JSON.stringify([game.id, checkId, selection,
+  const retakeScope = JSON.stringify([game.id, retakeOffset, reconciled, jobStamp(retakeActions)]);
+  const selectedScope = JSON.stringify([game.id, checkId, selection, reconciled,
     jobStamp(retakeActions.filter(job => retakeCheckId(job.path) === checkId))]);
   const key = { gameId: game.id };
   const path = filterUrl('/checks/search', { ...key, teamId: team, taskId: task, limit: 20, offset });
-  const checks = useQuery(signal => api.read<Page<Check>>('review', path, signal), [api, path, jobs, online]);
+  const checks = useScopedQuery(path, signal => api.read<Page<Check>>('review', path, signal), [api, jobs, online]);
   const retakes = useQuery(async signal => ({
     scope: retakeScope,
     page: await api.read<Page<Retake>>('review', filterUrl('/retakes', { ...key, offset: retakeOffset, limit: 30 }), signal),
@@ -73,13 +74,37 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
   const currentPhoto = photo.data?.key === photoKey ? photo.data : undefined;
   const requestAvailable = !!check && version === currentVersion && !!currentPhoto && !hasRetake && !retakeQueued;
 
-  // Bridge the short interval between persisting a command and the cabinet receiving its outbox event.
+  // Bridge the interval before the cabinet sees the written command. A row
+  // may already have been processed and removed by another tab; IndexedDB
+  // confirms that absence before allowing a fresh read of the case.
   useEffect(() => {
-    setLocalRetakes(previous => {
-      const remaining = previous.filter(job => !jobs.some(serverJob => serverJob.key === job.key));
-      return remaining.length === previous.length ? previous : remaining;
-    });
-  }, [jobs, localRetakes]);
+    const unseen = localRetakes.filter(job => !jobs.some(serverJob => serverJob.key === job.key));
+    if (unseen.length !== localRetakes.length) {
+      setLocalRetakes(unseen);
+      return;
+    }
+    if (!unseen.length || !queue.list) return;
+    let closed = false;
+    let timer: number;
+    async function inspect() {
+      try {
+        const stored = await queue.list!();
+        if (closed) return;
+        const terminal = new Set(unseen.filter(job => {
+          const current = stored.find(item => item.key === job.key);
+          return !current || !pending(current);
+        }).map(job => job.key));
+        if (terminal.size) {
+          setReconciled(value => value + 1);
+          setLocalRetakes(previous => previous.filter(job => !terminal.has(job.key)));
+          return;
+        }
+      } catch { /* Preserve the bridge if storage is temporarily unavailable. */ }
+      if (!closed) timer = window.setTimeout(() => void inspect(), 500);
+    }
+    timer = window.setTimeout(() => void inspect(), 500);
+    return () => { closed = true; window.clearTimeout(timer); };
+  }, [jobs, localRetakes, queue]);
 
   async function send(label: string, command: Command, text: string) {
     if (sending.current || !window.confirm(text)) return;
@@ -173,7 +198,7 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
         </div>
         <h2>Дела проверки</h2>
         <div className="row"><Subjects game={game} team={team} task={task}
-          setTeam={value => { setTeam(value); setOffset(0); }} setTask={value => { setTask(value); setOffset(0); }}/></div>
+          setTeam={value => { setTeam(value); setOffset(0); openCheck(''); }} setTask={value => { setTask(value); setOffset(0); openCheck(''); }}/></div>
         <ul className="records">{checks.data?.items.map(item => <li key={item.id}>
           <span>Задача {item.taskNumber} · {verdictText(item.verdict)}</span>
           <button className="quiet" onClick={() => openCheck(item.id)}>Открыть задачу {item.taskNumber}</button>

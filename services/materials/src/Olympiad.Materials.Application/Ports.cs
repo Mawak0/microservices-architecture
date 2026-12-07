@@ -12,7 +12,12 @@ public interface IBlankTokenProtector
     BlankIdentity? Unprotect(string token);
 }
 public interface IClock { Task<DateTimeOffset> UtcNowAsync(CancellationToken cancellationToken); }
-public interface IPdfRenderer { Task<byte[]> RenderAsync(PrintSnapshot snapshot, CancellationToken cancellationToken); }
+public interface IPdfRenderer
+{
+    /// <exception cref="AnswerSheetOverflowException">An answer sheet cannot fit on one page.</exception>
+    Task<byte[]> RenderAsync(PrintSnapshot snapshot, CancellationToken cancellationToken);
+}
+public sealed class AnswerSheetOverflowException() : Exception("The answer sheet does not fit on one A4 page. Shorten its template or fields.");
 public sealed record PrintArtifact(string Key, string ContentType, long Size, string Sha256);
 public interface IPrintArtifactStorage
 {

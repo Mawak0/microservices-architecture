@@ -4,6 +4,8 @@ import type { Service } from './types';
 
 export interface StaffClient {
   readonly actorId: string;
+  /** Monotonic estimate of server time, independent of the device clock. */
+  serverNow?(): number;
   read<T>(service: Service, path: string, signal?: AbortSignal, gameId?: string): Promise<T>;
   command<T>(command: Command): Promise<T>;
   artifact(service: Service, path: string, signal?: AbortSignal): Promise<Blob>;

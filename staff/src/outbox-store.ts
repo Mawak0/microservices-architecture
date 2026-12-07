@@ -1,6 +1,6 @@
 import { ApiError } from './api';
 import type { CaptureDraft, CaptureDrafts } from './ports';
-import { assignmentAction, canRetryPhoto, pendingAssignment, type Job, type JobStore } from './queue';
+import { assignmentAction, canRetryPhoto, pendingAssignment, pendingJob, type Job, type JobStore } from './queue';
 
 const draftScope = (actorId: string, gameId: string) => JSON.stringify([actorId, gameId]);
 const draftKey = (actorId: string, gameId: string, key: string) => JSON.stringify([actorId, gameId, key]);
@@ -8,7 +8,7 @@ interface StoredDraft { scope: string; draft: CaptureDraft }
 const sameRecord = (current?: Job, previous?: Job) => !!current && !!previous &&
   current.actorId === previous.actorId && current.gameId === previous.gameId &&
   current.key === previous.key && (current.localVersion ?? 0) === (previous.localVersion ?? 0);
-const pending = (job: Job) => job.state === 'queued' || job.state === 'accepted';
+const pending = pendingJob;
 
 function samePhoto(first: CaptureDraft, second: CaptureDraft) {
   const a = first.scan, b = second.scan;

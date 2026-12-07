@@ -7,13 +7,13 @@ public sealed class ResolveAppeal(ITransactions transactions, IClock clock)
     {
         var replay = await transactions.Replay<AppealView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        var now = await clock.Now(cancellationToken);
-        return await transactions.Run(identity, s =>
+        return await transactions.RunAsync(identity, async s =>
         {
             var appeal = s.Appeal(appealId);
             if (appeal.Resolved) throw new DomainFailure("APPEAL_ALREADY_RESOLVED");
-            var check = s.Check(appeal.CheckId);
+            var check = s.CheckForUpdate(appeal.CheckId);
             var revision = check.Revision;
+            var now = await clock.Now(cancellationToken);
             check.ResolveAppeal(outcome == "jury-error-corrected", verdict, identity.ActorId, token, now, reason);
             var refund = appeal.Resolve(outcome);
             s.Checks.Save(check); s.Appeals.Save(appeal);

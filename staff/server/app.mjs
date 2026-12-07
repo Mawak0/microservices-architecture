@@ -108,10 +108,18 @@ export function app(config, identity, { send = fetch, read = readFile, root = 'd
       }
       if (url.pathname.startsWith('/api/')) {
         if (!session) throw new RequestError(401, 'UNAUTHENTICATED');
-        if (url.pathname === '/api/session' && method === 'GET')
-          return json(response, 200, await actor(session.token));
-        if (url.pathname === '/api/context' && method === 'GET')
+        const expectedActor = request.headers['x-staff-actor'];
+        if (url.pathname === '/api/session' && method === 'GET') {
+          if (expectedActor !== undefined && expectedActor !== session.actorId)
+            throw new RequestError(409, 'SESSION_CHANGED');
+          const current = await actor(session.token);
+          if (current.id !== session.actorId) throw new RequestError(409, 'SESSION_CHANGED');
+          return json(response, 200, current);
+        }
+        if (url.pathname === '/api/context' && method === 'GET') {
+          if (expectedActor !== session.actorId) throw new RequestError(409, 'SESSION_CHANGED');
           return await relay(await directory(session.token), response, false);
+        }
         const [, , service, segment, ...rest] = url.pathname.split('/');
         if (!Object.hasOwn(routes, service) || !routes[service].has(segment) ||
             rest.some(part => !/^[a-zA-Z0-9_-]+$/.test(part)) || !['GET', 'POST', 'PUT'].includes(method))

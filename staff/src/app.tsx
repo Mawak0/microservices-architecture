@@ -2,7 +2,7 @@ import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, getDirectory, getSession, StaffApi } from './api';
 import { message } from './messages';
 import { OutboxStore } from './outbox-store';
-import { OperationQueue, canRetryPhoto, type Job } from './queue';
+import { OperationQueue, canRetryPhoto, pendingJob, type Job } from './queue';
 import { can, type Actor, type Directory, type Game } from './types';
 import type { CaptureDrafts, PendingActions, StaffClient } from './ports';
 
@@ -28,6 +28,11 @@ export interface Area {
 
 interface Session { actor: Actor; directory: Directory }
 
+function accessibleGame(directory: Directory, preferred: string) {
+  const games = directory.tournaments.flatMap(tournament => tournament.games);
+  return games.find(game => game.id === preferred) ?? (games.length === 1 ? games[0] : undefined);
+}
+
 export function StaffApp({ areas }: { areas: Area[] }) {
   const [session, setSession] = useState<Session>();
   const [state, setState] = useState<'loading' | 'login' | 'error'>('loading');
@@ -36,7 +41,7 @@ export function StaffApp({ areas }: { areas: Area[] }) {
     setState('loading');
     try {
       const actor = await getSession();
-      const directory = await getDirectory();
+      const directory = await getDirectory(actor.id);
       setSession({ actor, directory });
     } catch (error) {
       setState(error instanceof ApiError && error.status === 401 ? 'login' : 'error');
@@ -71,7 +76,8 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const store = useMemo(() => new OutboxStore(), [actor.id]);
   const queue = useMemo(() => new OperationQueue(api, store), [api, store]);
   const gamePreference = 'staff-game:' + actor.id;
-  const [preferredGameId, choose] = useState(() => sessionStorage.getItem(gamePreference) ?? '');
+  const [preferredGameId, choose] = useState(() => accessibleGame(session.directory,
+    sessionStorage.getItem(gamePreference) ?? '')?.id ?? '');
   const [section, open] = useState('');
   const [jobs, setJobs] = useState<Job[]>([]);
   const [dirty, setDirty] = useState(false);
@@ -82,7 +88,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const visible = areas.filter(area => can(actor, area.role));
   const active = visible.find(area => area.id === section) ?? visible[0];
   const games = directory.tournaments.flatMap(tournament => tournament.games);
-  const availableGame = games.find(item => item.id === preferredGameId) ?? (games.length === 1 ? games[0] : undefined);
+  const availableGame = accessibleGame(directory, preferredGameId);
   const previousGame = useRef<Game | undefined>(undefined);
   // Keep the current capture mounted until its draft is safely persisted, even if
   // access to the selected game was revoked while the camera was reading it.
@@ -90,15 +96,36 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   useEffect(() => { if (!captureUnsafe) previousGame.current = availableGame; }, [captureUnsafe, availableGame]);
   const revoked = !!game && !games.some(item => item.id === game.id);
   useEffect(() => {
-    if (!captureUnsafe && preferredGameId && !games.some(item => item.id === preferredGameId)) {
-      sessionStorage.removeItem(gamePreference);
-      choose('');
+    if (captureUnsafe) return;
+    const id = availableGame?.id ?? '';
+    if (id) sessionStorage.setItem(gamePreference, id);
+    else sessionStorage.removeItem(gamePreference);
+    if (id !== preferredGameId) {
+      choose(id);
       setDirty(false);
     }
-  }, [captureUnsafe, preferredGameId, games, gamePreference]);
+  }, [captureUnsafe, preferredGameId, availableGame, gamePreference]);
   const gameId = game?.id ?? '';
   const gameApi = useMemo(() => api.forGame(gameId), [api, gameId]);
   const gameJobs = useMemo(() => jobs.filter(job => job.gameId === gameId), [jobs, gameId]);
+
+  async function verifyIdentity() {
+    if (api.sessionExpired) return false;
+    try {
+      const latest = await getSession(actor.id);
+      if (latest.id !== actor.id || [...latest.roles].sort().join() !== [...actor.roles].sort().join()) {
+        api.invalidateSession();
+        return false;
+      }
+      return !api.sessionExpired;
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.code === 'SESSION_CHANGED')) {
+        api.invalidateSession();
+        return false;
+      }
+      throw error;
+    }
+  }
 
   useEffect(() => {
     let closed = false;
@@ -122,18 +149,13 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
       if (checkingSession || sessionExpired || !navigator.onLine) return;
       checkingSession = true;
       try {
-        const latest = await getSession();
-        if (closed) return;
-        if (latest.id !== actor.id || [...latest.roles].sort().join() !== [...actor.roles].sort().join()) {
-          api.invalidateSession();
-          return;
-        }
-        const refreshed = await getDirectory();
-        if (!closed) setDirectory(previous =>
+        if (!await verifyIdentity() || closed) return;
+        const refreshed = await getDirectory(actor.id);
+        if (!closed && !api.sessionExpired) setDirectory(previous =>
           JSON.stringify(previous) === JSON.stringify(refreshed) ? previous : refreshed);
       } catch (error) {
         if (!closed && error instanceof ApiError) {
-          if (error.status === 401) api.invalidateSession();
+          if (error.status === 401 || error.code === 'SESSION_CHANGED') api.invalidateSession();
           else if (error.status === 403) setDirectory({ tournaments: [] });
         }
       } finally { checkingSession = false; }
@@ -168,7 +190,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
 
   function changeGame(id: string) {
     if (captureUnsafe) return;
-    const pending = jobs.some(job => job.gameId === gameId && ['queued', 'accepted'].includes(job.state));
+    const pending = jobs.some(job => job.gameId === gameId && pendingJob(job));
     if ((dirty || pending) && !window.confirm('Есть незавершённая работа. Сменить игру?')) return;
     setDirty(false);
     sessionStorage.setItem(gamePreference, id);
@@ -176,12 +198,25 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   }
 
   async function retryPhoto(job: Job) {
-    if (sessionExpired || !games.some(game => game.id === job.gameId)) return;
+    if (api.sessionExpired || !games.some(game => game.id === job.gameId)) return;
     if (!window.confirm('Повторно отправить сохранённый снимок?')) return;
     try {
+      if (!await verifyIdentity()) return;
       if (await queue.retryPhoto(job) && navigator.onLine) await queue.flush();
     } catch {
       setFailure('Не удалось повторить отправку. Снимок сохранён в очереди.');
+    }
+  }
+
+  async function removeJob(job: Job) {
+    if (api.sessionExpired || pendingJob(job)) return;
+    if (job.state !== 'done' && !window.confirm('Удалить сохранённое действие?')) return;
+    try {
+      // A different tab may have logged in since the last refresh; do not modify
+      // the old account's IndexedDB records until the server confirms the identity.
+      if (await verifyIdentity()) await queue.remove(job);
+    } catch {
+      setFailure('Не удалось подтвердить учётную запись. Сохранённое действие не удалено.');
     }
   }
 
@@ -201,9 +236,9 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
     <header className="topbar">
       <a className="brand" href="/" onClick={e => { if (captureUnsafe) e.preventDefault(); }}>Кабинет олимпиады</a>
       <label className="game-picker">Игра
-        <select value={gameId} onChange={e => changeGame(e.target.value)} disabled={captureUnsafe || games.length === 0}>
+        <select value={gameId} onChange={e => changeGame(e.target.value)} disabled={sessionExpired || captureUnsafe || games.length === 0}>
           <option value="" disabled>Выберите игру</option>
-          {directory.tournaments.map(tournament => <optgroup key={tournament.id} label={tournament.name}>
+          {!sessionExpired && directory.tournaments.map(tournament => <optgroup key={tournament.id} label={tournament.name}>
             {tournament.games.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </optgroup>)}
         </select>
@@ -213,7 +248,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
     </header>
     <div className="layout">
       <nav aria-label="Рабочие места">
-        {visible.map(area => <button key={area.id} disabled={captureUnsafe} onClick={() => { if (!captureUnsafe) open(area.id); }}
+        {visible.map(area => <button key={area.id} disabled={sessionExpired || captureUnsafe} onClick={() => { if (!sessionExpired && !captureUnsafe) open(area.id); }}
           aria-current={active?.id === area.id ? 'page' : undefined}>{area.title}</button>)}
       </nav>
       <main className="content">
@@ -229,21 +264,18 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
                 <p>{games.length > 0 ? 'Выберите игру в верхней панели.' : 'Нет доступных игр.'}</p>
               </section>
               : <h1>Нет доступных разделов</h1>}
-        <details className="outbox">
-          <summary>Отправка · {jobs.filter(job => job.state === 'queued' || job.state === 'accepted').length}</summary>
+        {!sessionExpired && <details className="outbox">
+          <summary>Отправка · {jobs.filter(pendingJob).length}</summary>
           {jobs.length === 0 ? <p>Очередь пуста.</p> : <ul>
             {jobs.slice().reverse().map(job => <li key={job.key}>
               <span>{job.label} · {labels[job.state]} {job.error && '· ' + message(job.error)}</span>
               {canRetryPhoto(job) && !sessionExpired && games.some(game => game.id === job.gameId) &&
                 <button onClick={() => void retryPhoto(job)}>Повторить отправку</button>}
-              {(job.state === 'done' || job.state === 'conflict') && <button className="quiet"
-                onClick={() => {
-                  if (job.state === 'done' || window.confirm('Удалить сохранённое действие?'))
-                    void queue.remove(job);
-                }}>Убрать</button>}
+              {!pendingJob(job) && <button className="quiet"
+                onClick={() => void removeJob(job)}>Убрать</button>}
             </li>)}
           </ul>}
-        </details>
+        </details>}
       </main>
     </div>
   </>;
