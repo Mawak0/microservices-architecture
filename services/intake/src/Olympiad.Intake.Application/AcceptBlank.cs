@@ -2,7 +2,18 @@ using Olympiad.Intake.Domain;
 
 namespace Olympiad.Intake.Application;
 
-public sealed record SubmitBlank(string QrToken, ReadOnlyMemory<byte> Image, string ImageMediaType, bool LegibilityConfirmed, string? GameId = null);
+public sealed record SubmitBlank(string QrToken, ReadOnlyMemory<byte> Image, string ImageMediaType, bool LegibilityConfirmed, string? GameId = null)
+{
+    public void Validate(ImageLimits limits)
+    {
+        if (!LegibilityConfirmed)
+            throw new IntakeException(IntakeError.LegibilityNotConfirmed, "The observer must confirm image legibility.");
+        if (string.IsNullOrWhiteSpace(QrToken) || ImageMediaType is not ("image/png" or "image/jpeg"))
+            throw new IntakeException(IntakeError.ValidationError, "A QR token and supported image media type are required.");
+        if (Image.Length == 0 || Image.Length > limits.MaximumBytes)
+            throw new IntakeException(IntakeError.InvalidImage, "Image exceeds the configured byte limit or is empty.");
+    }
+}
 public sealed record AcceptedBlank(Receipt Receipt, bool Replayed);
 public sealed record ImageLimits(int MaximumBytes = 15 * 1024 * 1024);
 
@@ -28,13 +39,8 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
     {
         var replay = await ReplayAsync(operation, ct);
         if (replay is not null) return new(replay, true);
-        if (!command.LegibilityConfirmed)
-            throw new IntakeException(IntakeError.LegibilityNotConfirmed, "The observer must confirm image legibility.");
-        if (string.IsNullOrWhiteSpace(command.QrToken) || command.ImageMediaType is not ("image/png" or "image/jpeg"))
-            throw new IntakeException(IntakeError.ValidationError, "A QR token and supported image media type are required.");
+        command.Validate(limits);
         var image = command.Image;
-        if (image.Length == 0 || image.Length > limits.MaximumBytes)
-            throw new IntakeException(IntakeError.InvalidImage, "Image exceeds the configured byte limit or is empty.");
         var scanned = decoder.Decode(image, command.ImageMediaType);
         if (!string.Equals(scanned, command.QrToken, StringComparison.Ordinal))
             throw new IntakeException(IntakeError.QrMismatch, "The image QR does not match the submitted token.");

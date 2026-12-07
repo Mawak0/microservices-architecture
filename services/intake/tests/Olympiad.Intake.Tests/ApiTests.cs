@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Olympiad.Intake.Application;
 using Olympiad.Intake.Domain;
 using Olympiad.Intake.Infrastructure.Http;
+using Olympiad.Intake.Infrastructure.Images;
 using Olympiad.Intake.Infrastructure.Persistence;
 using SkiaSharp;
 using Xunit;
@@ -21,6 +22,49 @@ namespace Olympiad.Intake.Tests;
 /// <summary>Exercises the real HTTP pipeline, use cases, QR reader and PostgreSQL in one instrumented process.</summary>
 public sealed class ApiTests
 {
+    [Fact]
+    public async Task UploadReceiptIsReadableAndReplaysWhileRecognitionIsBlocked()
+    {
+        using var decoder = new BlockingQrDecoder();
+        await using var app = new ApiFixture(workflows: true, decoder: decoder);
+        using var client = app.CreateClient();
+        using var opened = await Olympiad.Testing.DurableHttp.Settled(() =>
+            app.Send(client, HttpMethod.Put, "/intake-sessions/game", new { admissionVersion = 1 }));
+        Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+        var body = app.Blank();
+        const string key = "slow-recognition";
+        try
+        {
+            using var upload = await app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(HttpStatusCode.Accepted, upload.StatusCode);
+            var path = upload.Headers.GetValues("Operation-Location").Single();
+            Assert.Equal(path, upload.Headers.Location?.OriginalString);
+            var original = await upload.Content.ReadFromJsonAsync<JsonElement>();
+            await decoder.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            using var read = await app.Send(client, HttpMethod.Get, path, token: "observer");
+            using var replay = await app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key);
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            Assert.Equal(HttpStatusCode.Accepted, replay.StatusCode);
+            foreach (var response in new[] { read, replay })
+            {
+                var receipt = await response.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.Equal(original.GetProperty("operationId").GetString(), receipt.GetProperty("operationId").GetString());
+                Assert.Equal(original.GetProperty("createdAt").GetString(), receipt.GetProperty("createdAt").GetString());
+            }
+            await Error(await app.Send(client, HttpMethod.Post, "/receipts", app.Blank(legible: false), "observer", key),
+                409, "IDEMPOTENCY_KEY_REUSED");
+            await Error(await app.Send(client, HttpMethod.Post, "/receipts", app.Blank(legible: false), "observer", "invalid"),
+                422, "LEGIBILITY_NOT_CONFIRMED");
+            Assert.False(app.Backend.FirstEvent.Task.IsCompleted);
+        }
+        finally { decoder.Release.Set(); }
+        using var processed = await Olympiad.Testing.DurableHttp.Settled(() =>
+            app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key));
+        Assert.Equal(HttpStatusCode.OK, processed.StatusCode);
+        Assert.Equal("blank", (await processed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("blankId").GetString());
+    }
+
     [Fact]
     public async Task ProductionCompositionStoresPrivateImageAndWaitsForMatchingCheckingAcknowledgement()
     {
@@ -318,7 +362,7 @@ public sealed class ApiTests
         public PostgresDatabase Database { get; }
         public Dependencies Backend { get; } = new();
         public IServiceProvider Services => factory.Services;
-        public ApiFixture(bool workflows = false, bool production = false)
+        public ApiFixture(bool workflows = false, bool production = false, IImageQrDecoder? decoder = null)
         {
             Directory.CreateDirectory(directory);
             Database = new PostgresDatabase(TestDatabase.For(Path.Combine(directory, "intake.db")));
@@ -338,6 +382,7 @@ public sealed class ApiTests
                 {
                     services.RemoveAll<PostgresDatabase>();
                     services.AddSingleton(Database);
+                    if (decoder is not null) services.AddSingleton(decoder);
                     foreach (var name in new[] { "Games", "Teams", "Materials", "Identity", "Images", "Events", "Review" })
                         services.AddKeyedSingleton<HttpClient>(name, (_, _) => new HttpClient(Backend, disposeHandler: false) { BaseAddress = new Uri("https://dependencies.example/") });
                     services.AddSingleton<IIdentityProvider>(provider => new FaultInjectingIdentity(
@@ -370,6 +415,20 @@ public sealed class ApiTests
         }
         public async ValueTask StopHostAsync() { if (!stopped) { await factory.DisposeAsync(); stopped = true; } }
         public async ValueTask DisposeAsync() { await StopHostAsync(); Backend.Dispose(); Directory.Delete(directory, true); }
+    }
+
+    private sealed class BlockingQrDecoder : IImageQrDecoder, IDisposable
+    {
+        private readonly SkiaQrDecoder inner = new();
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ManualResetEventSlim Release { get; } = new();
+        public string Decode(ReadOnlyMemory<byte> image, string mediaType)
+        {
+            Entered.TrySetResult();
+            if (!Release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("The test did not release recognition.");
+            return inner.Decode(image, mediaType);
+        }
+        public void Dispose() => Release.Dispose();
     }
 
     private sealed class FaultInjectingIdentity(IIdentityProvider inner, Dependencies dependencies) : IIdentityProvider
