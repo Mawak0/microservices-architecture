@@ -5,7 +5,7 @@ namespace Olympiad.Intake.Application;
 public sealed class SubmissionFinalizer(IIntakeUnitOfWork store, IImageStorage images,
     IAdmissionGateway games, ITeamAdmissionGateway teams, IClock clock)
 {
-    public async Task<(Receipt? Accepted,bool Compensate)> AbandonAsync(PendingSubmission pending,CancellationToken ct)
+    public async Task<(Receipt? Accepted,bool Compensate)> AbandonAsync(PendingSubmission pending, IntakeException failure, CancellationToken ct)
     {
         var now=await clock.NowAsync(ct);
         return await store.ExecuteAsync<(Receipt?,bool)>(async (tx,token) =>
@@ -13,6 +13,9 @@ public sealed class SubmissionFinalizer(IIntakeUnitOfWork store, IImageStorage i
             var accepted=await tx.Receipts.FindAsync(pending.ReceiptId,token);
             if(accepted is not null) return (accepted,false);
             if(!await tx.Submissions.IsOwnedAsync(pending.ReceiptId,pending.WorkerToken,token)) return (null,false);
+            if (!failure.IsRetryable)
+                await tx.Operations.SaveAsync(pending.Operation, new()
+                    { Rejection = new(failure.Error, failure.Message, pending.ReceiptId) }, token);
             await tx.Outbox.AddAsync(new UploadAbandoned(Guid.NewGuid().ToString(),now,pending.ReceiptId),token);
             await tx.Submissions.RemoveAsync(pending.ReceiptId,pending.WorkerToken,token);
             return (null,true);
@@ -24,7 +27,6 @@ public sealed class SubmissionFinalizer(IIntakeUnitOfWork store, IImageStorage i
         // Acceptance is timed at final confirmation, after durable upload. Permission and team admission are refreshed.
         var admission = await games.GetAsync(pending.Blank.GameId, ct);
         (await teams.GetAsync(pending.Blank.TeamId, ct)).RequireEligible(pending.Blank);
-        var now = await clock.NowAsync(ct);
         return await store.ExecuteAsync(async (tx, token) =>
         {
             var existing = await tx.Receipts.FindAsync(pending.ReceiptId, token);
@@ -33,6 +35,8 @@ public sealed class SubmissionFinalizer(IIntakeUnitOfWork store, IImageStorage i
                 throw new IntakeException(IntakeError.IntakeBusy, "Upload reservation ownership changed.");
             var session = await tx.Sessions.FindAsync(pending.Blank.GameId, token)
                 ?? throw new IntakeException(IntakeError.IntakeClosed, "Intake is not open.");
+            // Refresh time after the transaction starts (including serialization retries and reads).
+            var now = await clock.NowAsync(token);
             var receipt = Receipt.Accept(pending.ReceiptId, pending.Blank, admission, session, imageRef, now);
             session.Synchronize(admission, admission.Version, now);
             await tx.Sessions.SaveAsync(session, token);
@@ -55,9 +59,9 @@ public sealed class RecoverPendingSubmission(IIntakeUnitOfWork store, Submission
             tx.Submissions.ClaimExpiredAsync(Guid.NewGuid().ToString(), now, now.AddSeconds(30), token), ct);
         if (pending is null) return false;
         try { await finalizer.ExecuteAsync(pending, ct); }
-        catch (IntakeException exception) when (exception.Error is IntakeError.IntakeClosed or IntakeError.TeamNotAdmitted)
+        catch (IntakeException exception) when (!exception.IsRetryable)
         {
-            await finalizer.AbandonAsync(pending,ct);
+            await finalizer.AbandonAsync(pending, exception, ct);
         }
         return true;
     }

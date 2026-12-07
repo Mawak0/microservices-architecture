@@ -35,6 +35,8 @@ public static class SessionLookup
 {
     public static AnswerCheck Check(this IReviewSession s, string id) =>
         s.Checks.Find(id) ?? throw new DomainFailure("NOT_FOUND", FailureKind.Missing);
+    public static AnswerCheck CheckForUpdate(this IReviewSession s, string id) =>
+        s.Checks.FindForUpdate(id) ?? throw new DomainFailure("NOT_FOUND", FailureKind.Missing);
     public static Appeal Appeal(this IReviewSession s, string id) =>
         s.Appeals.Find(id) ?? throw new DomainFailure("NOT_FOUND", FailureKind.Missing);
 }

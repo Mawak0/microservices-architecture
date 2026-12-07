@@ -10,6 +10,7 @@ public interface IIdentityProvider { Task<AuthenticatedActor?> Authenticate(stri
 public interface ICheckRepository
 {
     AnswerCheck? Find(string id);
+    AnswerCheck? FindForUpdate(string id);
     AnswerCheck? FindByReceipt(string receiptId);
     IReadOnlyList<AnswerCheck> ForGame(string gameId);
     AnswerCheck? NextAvailable(string gameId, DateTimeOffset now, bool appeal);
@@ -49,6 +50,8 @@ public interface ITransactions
     Task<Outcome<T>?> Replay<T>(CommandIdentity identity, CancellationToken cancellationToken);
     Task<Outcome<T>> Run<T>(CommandIdentity? identity,
         Func<IReviewSession, Outcome<T>> action, CancellationToken cancellationToken);
+    Task<Outcome<T>> RunAsync<T>(CommandIdentity? identity,
+        Func<IReviewSession, Task<Outcome<T>>> action, CancellationToken cancellationToken);
 }
 public interface IEventPublisher { Task Publish(ReviewEvent message, CancellationToken cancellationToken); }
 public interface IOutboxDelivery { Task<int> Drain(CancellationToken cancellationToken); }
