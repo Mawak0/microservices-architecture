@@ -40,7 +40,34 @@ async function decodePhoto(){const c=$('#photo'),ctx=c.getContext('2d'),pixels=c
 action('#draw',async()=>{const b=record().blanks.find(b=>b.id===record().selected);if(!b)throw Error('Выберите выпущенный бланк');await draw(b.qrToken);notify('Снимок готов. Переключитесь на роль наблюдателя и отправьте ответ.');});
 action('#forged',async()=>{await draw('forged:'+crypto.randomUUID());notify('QR читается, но не зарегистрирован и не подписан сервисом материалов. Попробуйте отправить снимок.');});
 $('#upload').onchange=async()=>{const f=$('#upload').files[0];if(!f)return;try{if(f.size>15*1024*1024)throw Error('Максимум 15 МБ');const img=new Image(),u=URL.createObjectURL(f);img.src=u;try{await img.decode();const c=$('#photo');c.width=img.width;c.height=img.height;c.getContext('2d').drawImage(img,0,0);await decodePhoto();}finally{URL.revokeObjectURL(u);}}catch(e){notify(e.message,true);}};
-action('#submit',async()=>{if(!photoReady)throw Error('QR не читается — отправка заблокирована');const receipt=await api('intake','/receipts','POST',{qrToken:photoToken,imageBase64:$('#photo').toDataURL('image/png').split(',')[1],imageMediaType:'image/png',legibilityConfirmed:$('#legible').checked});$('#receipt-info').textContent='Принят ответ '+receipt.id+' · '+new Date(receipt.acceptedAt).toLocaleTimeString();notify('Ответ принят. Событие о сдаче автоматически передаётся в сервис проверки.');});
+action('#submit', async () => {
+  if (!photoReady) throw Error('QR не читается. Отправка заблокирована.');
+  const role = $('#role').value;
+  let receipt = await api('intake', '/receipts', 'POST', {
+    qrToken: photoToken,
+    imageBase64: $('#photo').toDataURL('image/png').split(',')[1],
+    imageMediaType: 'image/png',
+    legibilityConfirmed: $('#legible').checked,
+  }, role);
+  if (receipt.operationId) {
+    const operationId = receipt.operationId;
+    $('#receipt-info').textContent = `Снимок сохранён · ${operationId}`;
+    notify('Сервер проверяет снимок и допуск.');
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const status = await api('intake', '/operations/' + operationId, 'GET', undefined, role);
+      if (status.resultStatus >= 400) throw Error(status.lastError || 'Сдача отклонена');
+      if (status.resourceId && status.resultStatus > 0) {
+        receipt = await api('intake', '/receipts/' + status.resourceId, 'GET', undefined, role);
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    if (!receipt.id) return;
+  }
+  $('#receipt-info').textContent = 'Принят ответ ' + receipt.id + ' · ' + new Date(receipt.acceptedAt).toLocaleTimeString();
+  notify('Ответ принят. Событие о сдаче автоматически передаётся в сервис проверки.');
+});
 action('#close',async()=>{if($('#role').value!=='admin')throw Error('Сроки демонстрационной игры задаёт администратор');current=await request('/demo/deadline','POST',{gameId:current.id});notify('Дедлайны истекли. Приём закрывается; незавершённые проверки и апелляции остаются в очереди.');});
 action('#reopen',async()=>{if($('#role').value!=='admin')throw Error('Открывать позднюю сдачу может администратор');current=await request('/demo/deadline','POST',{gameId:current.id,reopen:true});notify('Поздняя сдача открыта, история ответов и проверок сохранена.');});
 function renderWork(){const c=appealWork?.check||work;$('#verdict-actions').hidden=!work;$('#appeal-actions').hidden=!appealWork;if(!c){$('#workspace').textContent='Сдайте бланк, затем возьмите ответ из очереди.';return;}$('#workspace').innerHTML=`<h3>${appealWork?'Апелляция · ':''}Задача №${esc(c.taskNumber)}</h3><img src="${esc(c.imageRef.startsWith("/receipts/")?"/api/intake"+c.imageRef:c.imageRef)}" alt="Принятый бланк"><div class="reference">Эталон: <strong>${esc(c.referenceAnswer)}</strong></div>${appealWork?`<p>Исходный вердикт: <strong>${verdictName(c.originalVerdict)}</strong></p>`:''}<p class="muted">Назначено: ${esc(c.assignedTo)} · до ${new Date(c.lease.expiresAt).toLocaleTimeString()}</p>`;}
