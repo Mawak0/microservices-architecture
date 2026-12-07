@@ -20,13 +20,21 @@ public interface IIdentityProvider { Task<Actor?> IntrospectAsync(string token, 
 
 public sealed record OperationIdentity(string Scope, string Key, string Fingerprint, string? WorkflowId = null, int WorkflowVersion = 1);
 public sealed record SessionSnapshot(string GameId, int AdmissionVersion, string Status, IReadOnlyList<string> ReceiptIds);
-public sealed record OperationResult(string? ReceiptId = null, SessionSnapshot? Session = null);
+public sealed record OperationResult(string? ReceiptId = null, SessionSnapshot? Session = null)
+{
+    public OperationRejection? Rejection { get; init; }
+}
+public sealed record OperationRejection(IntakeError Error, string Message, string? CompensationResourceId = null)
+{
+    public IntakeException ToException() => new(Error, Message) { CompensationResourceId = CompensationResourceId };
+}
 public sealed record SavedOperation(string Fingerprint, OperationResult Result)
 {
     public OperationResult Match(OperationIdentity identity)
     {
         if (Fingerprint != identity.Fingerprint)
             throw new IntakeException(IntakeError.IdempotencyKeyReused, "The idempotency key belongs to a different request.");
+        if (Result.Rejection is { } rejection) throw rejection.ToException();
         return Result;
     }
 }
