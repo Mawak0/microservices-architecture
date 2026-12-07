@@ -21,7 +21,8 @@ public sealed class RetakeDeadlineTests
         }, default);
         // Advance the clock only after the last game-profile read, before entering the following write transaction.
         var delayed = new DelayedStore(db, () => { if (deps.ProfileReads == 2) deps.Now = deps.Profile.SubmissionDeadline; });
-        var handler = new RetakeUpload(delayed, deps, deps, deps, deps, deps, deps, new());
+        var admission = new RetakeAdmission(delayed, deps, deps, deps, deps);
+        var handler = new RetakeUpload(delayed, admission, deps, deps, new());
         var failure = await Assert.ThrowsAsync<IntakeException>(() => handler.ExecuteAsync("receipt",
             new("check", "ticket", "qr", new byte[] {2}, "image/png", true), "observer", new("retake", "key", "body"), default));
         Assert.Equal(IntakeError.RetakeApprovalRequired, failure.Error);

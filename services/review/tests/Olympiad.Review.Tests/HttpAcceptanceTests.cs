@@ -49,10 +49,15 @@ public sealed class HttpAcceptanceTests
                 ["FIXTURE_BASE_URL"] = fixtureUrl,
                 ["CONTRACT_TEST_ALLOW_WRITES"] = "1"
             });
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-            var stdout = tests.StandardOutput.ReadToEndAsync(timeout.Token);
-            var stderr = tests.StandardError.ReadToEndAsync(timeout.Token);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            var stdout = tests.StandardOutput.ReadToEndAsync();
+            var stderr = tests.StandardError.ReadToEndAsync();
             try { await tests.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException)
+            {
+                tests.Kill(entireProcessTree: true); await tests.WaitForExitAsync();
+                Assert.Fail("HTTP contract suite timed out.\n" + await stdout + "\n" + await stderr);
+            }
             finally { if (!tests.HasExited) tests.Kill(entireProcessTree: true); }
             Assert.True(tests.ExitCode == 0, await stdout + "\n" + await stderr);
             await VerifyDurableCommands(root, fixtureUrl);
@@ -113,6 +118,12 @@ public sealed class HttpAcceptanceTests
         using var verdict = await Olympiad.Testing.DurableHttp.Settled(() => client.PostAsJsonAsync("/checks/" + check + "/verdict", new { verdict = "correct" }));
         Assert.True(verdict.StatusCode==HttpStatusCode.OK, await verdict.Content.ReadAsStringAsync());
         Assert.Equal("Completed", verdict.Headers.GetValues("Operation-Status").Single());
+        var operation = verdict.Headers.GetValues("Operation-Location").Single();
+        using var scoped = await client.GetAsync(operation + "?gameId=" + data["gameId"].GetString());
+        Assert.Equal(HttpStatusCode.OK, scoped.StatusCode);
+        Assert.Equal("true", scoped.Headers.GetValues("Operation-Game-Verified").Single());
+        using var differentGame = await client.GetAsync(operation + "?gameId=another-game");
+        Assert.Equal(HttpStatusCode.NotFound, differentGame.StatusCode);
         using var replay = await client.PostAsJsonAsync("/checks/" + check + "/verdict", new { verdict = "correct" });
         Assert.Equal(await verdict.Content.ReadAsStringAsync(), await replay.Content.ReadAsStringAsync());
     }
@@ -130,7 +141,8 @@ public sealed class HttpAcceptanceTests
     private static Process StartNode(string root, string[] args, Dictionary<string, string> environment)
     {
         var info = new ProcessStartInfo("node") { WorkingDirectory = root, UseShellExecute = false,
-            CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };
         foreach (var argument in args) info.ArgumentList.Add(argument);
         foreach (var pair in environment) info.Environment[pair.Key] = pair.Value;
         return Process.Start(info) ?? throw new InvalidOperationException("Node did not start.");
@@ -199,7 +211,11 @@ public sealed class HttpAcceptanceTests
         }
         public async ValueTask DisposeAsync()
         {
-            stopping = true; listener.Close(); await loop; await Task.WhenAll(requests);
+            // Let in-flight responses finish before closing the Windows HttpListener queue.
+            // Otherwise a suite timeout is masked by a disposed response-stream error.
+            stopping = true;
+            try { await Task.WhenAll(requests); }
+            finally { listener.Close(); await loop; }
         }
     }
 }

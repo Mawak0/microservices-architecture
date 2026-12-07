@@ -41,7 +41,7 @@ public sealed record SavedOperation(string Fingerprint, OperationResult Result)
 
 public sealed record PendingSubmission(string ReceiptId, BlankBinding Blank, ReadOnlyMemory<byte> Image,
     string MediaType, OperationIdentity Operation, string WorkerToken, DateTimeOffset LeaseUntil);
-public sealed record OutboxDelivery(IntakeEvent Event, string WorkerToken);
+public sealed record OutboxDelivery(IntakeEvent Event, string WorkerToken, int Attempt);
 
 public interface ISessionRepository
 {

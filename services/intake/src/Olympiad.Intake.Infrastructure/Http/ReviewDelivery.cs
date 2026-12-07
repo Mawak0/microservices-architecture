@@ -30,16 +30,17 @@ public sealed class ReviewDelivery(HttpClient review,IProcessStore processes,S3O
         {
             var ack = await response.Content.ReadFromJsonAsync<RetakeAck>(ct);
             if (ack is null || ack.Id != retake.Data.RetakeId || ack.ReceiptId != retake.Data.ReceiptId ||
-                ack.ImageVersion != retake.Data.ImageVersion || retake.OperationId is null)
+                ack.ImageVersion != retake.Data.ImageVersion)
                 throw new IntakeException(IntakeError.DependencyUnavailable, "Review did not acknowledge the retake version.");
-            await processes.ConfirmOperationAsync(retake.OperationId, retake.ProcessVersion, "RetakeRegistered", ack.Id, ct);
+            if (retake.OperationId is not null)
+                await processes.ConfirmOperationAsync(retake.OperationId, retake.ProcessVersion, "RetakeRegistered", ack.Id, ct);
         }
         if(message is ReceiptAccepted accepted)
         {
-            if(accepted.OperationId is null ||
+            if(accepted.OperationId is not null && (
                 !response.Headers.TryGetValues("Operation-Id",out var operation)||operation.SingleOrDefault()!=accepted.OperationId||
                 !response.Headers.TryGetValues("Process-Version",out var version)||version.SingleOrDefault()!=accepted.ProcessVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)||
-                !response.Headers.TryGetValues("Checkpoint",out var checkpoint)||checkpoint.SingleOrDefault()!="ReviewRegistered")
+                !response.Headers.TryGetValues("Checkpoint",out var checkpoint)||checkpoint.SingleOrDefault()!="ReviewRegistered"))
                 throw new IntakeException(IntakeError.DependencyUnavailable,"The checking service did not confirm the process identity and version.");
             var result=await response.Content.ReadFromJsonAsync<JsonElement>(ct);
             if(!result.TryGetProperty("id",out var check)||string.IsNullOrWhiteSpace(check.GetString())||
@@ -48,7 +49,8 @@ public sealed class ReviewDelivery(HttpClient review,IProcessStore processes,S3O
                 !result.TryGetProperty("gameId",out var game)||game.GetString()!=accepted.Data.GameId||
                 !result.TryGetProperty("taskId",out var task)||task.GetString()!=accepted.Data.TaskId)
                 throw new IntakeException(IntakeError.DependencyUnavailable,"The checking service did not return the committed answer identity.");
-            await processes.ConfirmOperationAsync(accepted.OperationId,accepted.ProcessVersion,"ReviewRegistered",accepted.Data.ReceiptId,ct);
+            if (accepted.OperationId is not null)
+                await processes.ConfirmOperationAsync(accepted.OperationId,accepted.ProcessVersion,"ReviewRegistered",accepted.Data.ReceiptId,ct);
         }
     }
 

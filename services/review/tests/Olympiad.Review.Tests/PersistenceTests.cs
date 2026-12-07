@@ -120,19 +120,21 @@ public sealed class PersistenceTests : IDisposable
         }, default));
     }
     [Fact]
-    public async Task RejectedDeliveryDoesNotBlockTheBatchAndKeepsItsIdAcrossRestart()
+    public async Task FailedDeliveryRetainsExactEventAcrossDispatcherRestart()
     {
         var database = Database(); var tx = new NpgsqlTransactions(database); var message = Event();
-        var next = message with { EventId = "next", AggregateId = "other-game", Data = new CompletionEventData("other-game", 1, []) };
-        await tx.Run<int>(null, s => { s.Events.Add(message); s.Events.Add(next); return new(0); }, default);
-        var offline = new RecordingPublisher { RejectedEventId = message.EventId };
-        await Assert.ThrowsAsync<DomainFailure>(() => new OutboxDispatcher(database, offline).Drain(default));
-        await Assert.ThrowsAsync<DomainFailure>(() => new OutboxDispatcher(database, offline).Drain(default));
-        Assert.Equal(new[] { message.EventId, next.EventId, message.EventId }, offline.Messages.Select(e => e.EventId));
+        await tx.Run<int>(null, s => { s.Events.Add(message); return new(0); }, default);
+        var offline = new RecordingPublisher { Available = false };
+        var time = new ManualOutboxTimeProvider(DomainTests.Now);
+        await Assert.ThrowsAsync<DomainFailure>(() => new OutboxDispatcher(database, offline, time).Drain(default));
         var online = new RecordingPublisher();
-        Assert.Equal(1, await new OutboxDispatcher(Database(), online).Drain(default));
+        Assert.Equal(0, await new OutboxDispatcher(Database(), online, time).Drain(default));
+        Assert.Empty(online.Messages);
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(1, await new OutboxDispatcher(Database(), online, time).Drain(default));
         Assert.Equal(message.EventId, Assert.Single(online.Messages).EventId);
-        Assert.Equal(0, await new OutboxDispatcher(Database(), online).Drain(default));
+        Assert.Equal(message.EventId, Assert.Single(offline.Messages).EventId);
+        Assert.Equal(0, await new OutboxDispatcher(Database(), online, time).Drain(default));
     }
     [Fact]
     public async Task DuplicateDeliveryUsesPersistedCaseWithoutExternalDependencies()
@@ -151,12 +153,12 @@ public sealed class PersistenceTests : IDisposable
         new CompletionEventData("game", 1, []));
     private sealed class RecordingPublisher : IEventPublisher
     {
-        public string? RejectedEventId { get; init; }
+        public bool Available { get; init; } = true;
         public List<ReviewEvent> Messages { get; } = [];
         public Task Publish(ReviewEvent message, CancellationToken cancellationToken)
         {
             Messages.Add(message);
-            return message.EventId == RejectedEventId ? Task.FromException(new DomainFailure("OFFLINE", FailureKind.Dependency)) : Task.CompletedTask;
+            return Available ? Task.CompletedTask : Task.FromException(new DomainFailure("OFFLINE", FailureKind.Dependency));
         }
     }
     private sealed class FixedClock : IClock { public Task<DateTimeOffset> Now(CancellationToken ct) => Task.FromResult(DomainTests.Now); }

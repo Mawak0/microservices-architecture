@@ -53,6 +53,7 @@ internal static class Composition
             services.AddSingleton<IImageReader>(provider => provider.GetRequiredService<S3ImageStorage>());
         }
         AddDependency<IRetakeAuthorization>("Review", client => new HttpRetakeAuthorization(client));
+        services.AddSingleton<RetakeAdmission>();
         services.AddSingleton<RetakeUpload>();
         services.AddSingleton<CancelRetakeUpload>();
         if(objects is not null && builder.Configuration.GetValue("Workflows:Enabled",true))

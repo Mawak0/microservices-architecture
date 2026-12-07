@@ -22,6 +22,7 @@ public sealed class PdfSharpMaterialRenderer : IPdfRenderer
             foreach (var block in snapshot.Template.AnswerSheet) DrawBlock(sheet, block, snapshot, blank, null);
         }
         foreach (var task in snapshot.Tasks)
+        for (var copy = 0; copy < task.Copies; copy++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var sheet = new Sheet(document, allowPageBreaks: true);

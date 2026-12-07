@@ -31,7 +31,27 @@ internal static class EventSerialization
 }
 internal sealed class EventOutbox(DatabaseScope database) : IEventOutbox
 {
-    public void Add(ReviewEvent message) => database.Execute(
-        "INSERT INTO outbox(event_id,message) VALUES(@id,@message)",
-        ("@id", message.EventId), ("@message", EventSerialization.Serialize(message)));
+    public void Add(ReviewEvent message)
+    {
+        var caseId = message.Data switch
+        {
+            VerdictEventData verdict => verdict.CheckId,
+            WithdrawnVerdictData withdrawn => withdrawn.CheckId,
+            AppealEventData appeal => appeal.CheckId,
+            ReturnedUsageData usage => CheckForAppeal(usage.AppealId),
+            CompletionEventData => null,
+            _ => throw new InvalidOperationException("Unknown outbox event scope.")
+        };
+        database.Execute(
+            "INSERT INTO outbox(event_id,message,game_id,case_id) VALUES(@id,@message,@game,@case)",
+            ("@id", message.EventId), ("@message", EventSerialization.Serialize(message)),
+            ("@game", message.Data.GameId), ("@case", caseId));
+    }
+
+    private string CheckForAppeal(string appealId)
+    {
+        using var command = database.Command("SELECT check_id FROM appeals WHERE id=@id", ("@id", appealId));
+        return command.ExecuteScalar() as string ??
+            throw new InvalidOperationException("Cannot return usage for an unknown appeal.");
+    }
 }

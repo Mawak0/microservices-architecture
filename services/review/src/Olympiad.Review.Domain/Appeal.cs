@@ -61,6 +61,7 @@ public sealed record GameProfile(string Id, int AdmissionVersion, string Status,
     DateTimeOffset SubmissionDeadline, DateTimeOffset AppealDeadline,
     bool LateSubmissionAllowed, bool AppealsAllowed)
 {
+    public bool Finalized => Status is "completed" or "published" or "finished";
     public bool AcceptingSubmissions(DateTimeOffset now) =>
         LateSubmissionAllowed || (Status == "running" && now < SubmissionDeadline);
 }
