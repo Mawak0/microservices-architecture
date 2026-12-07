@@ -32,6 +32,8 @@ public sealed class HttpWorkflowOptions
     public required Func<Exception, HttpFailure> ClassifyError { get; init; }
     public Action<HttpContext> Authorize { get; init; } = _ => { };
     public Func<string, string, bool> Track { get; init; } = (method, _) => method is "POST" or "PUT" or "PATCH" or "DELETE";
+    public Func<string, bool> RunInBackground { get; init; } = _ => false;
+    public Action<HttpContext, ReadOnlyMemory<byte>>? ValidateBeforeAccept { get; init; }
     public Func<string, string?> Checkpoint { get; init; } = _ => null;
     public Func<string, int, int> ReplayCode { get; init; } = (_, code) => code;
     public Func<ProcessSnapshot, CancellationToken, Task> Compensate { get; init; } = (_, _) => Task.CompletedTask;

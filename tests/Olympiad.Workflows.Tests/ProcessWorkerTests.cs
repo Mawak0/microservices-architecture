@@ -47,7 +47,7 @@ internal sealed class WorkerAudit : IProcessStore, IProcessProbe, ICommandExecut
         var process=Process.Accept("ready","actor","scope","key","fp",new("handler","POST","/kits","{}","{}","{}",[]),null,now);
         process.TryClaim(worker,now,lease); return Task.FromResult<ProcessSnapshot?>(process.Snapshot);
     }
-    public Task<ProcessSnapshot> AcceptAsync(Process p,CancellationToken ct)=>throw new NotImplementedException();
+    public Task<ProcessSnapshot> AcceptAsync(Process p,CancellationToken ct,Action? validateNew=null)=>throw new NotImplementedException();
     public Task<ProcessSnapshot?> FindAsync(string id,string actor,CancellationToken ct)=>throw new NotImplementedException();
     public Task FinishAsync(string id,string token,Execution x,DateTimeOffset now,TimeSpan delay,TimeSpan timeout,CancellationToken ct) { reached.TrySetResult(); return Task.CompletedTask; }
     public Task CompensatedAsync(string id,string token,DateTimeOffset now,CancellationToken ct)=>throw new NotImplementedException();

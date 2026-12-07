@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import QRCode from 'qrcode';
+import { postReceipt } from './receipt-request.mjs';
 await mkdir(new URL('../.demo-data/',import.meta.url),{recursive:true});
 const base='http://127.0.0.1:19180',file=new URL('../.demo-data/restart-proof.json',import.meta.url);
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function call(path,method='GET',body,role='admin') {
-  const r=await fetch(base+path,{method,signal:AbortSignal.timeout(30000),headers:{'content-type':'application/json','x-demo-role':role},body:body?JSON.stringify(body):undefined});
+  const r=path==='/api/intake/receipts'&&method==='POST'?await postReceipt(base+path,body,{role}):await fetch(base+path,{method,signal:AbortSignal.timeout(30000),headers:{'content-type':'application/json','x-demo-role':role},body:body?JSON.stringify(body):undefined});
   const bytes=Buffer.from(await r.arrayBuffer()); assert.ok(r.ok,bytes.toString());
   return r.headers.get('content-type')?.includes('json')?JSON.parse(bytes):bytes;
 }
