@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+using Npgsql;
 using Olympiad.Review.Application;
 using Olympiad.Review.Domain;
 using Olympiad.Review.Infrastructure;
@@ -7,20 +7,20 @@ namespace Olympiad.Review.Tests;
 public sealed class PersistenceTests : IDisposable
 {
     private readonly string directory = Path.Combine(Path.GetTempPath(), "olympiad-review-tests-" + Guid.NewGuid());
-    private SqliteDatabase Database()
+    private PostgresDatabase Database()
     {
-        var database = new SqliteDatabase("Data Source=" + Path.Combine(directory, "review.db"));
+        var database = new PostgresDatabase(TestDatabase.For(Path.Combine(directory, "review.db")));
         database.Initialize(); return database;
     }
     private static CommandIdentity Identity(string key = "key", string actor = "actor") => new(actor, "verdict", key, "hash");
     [Fact]
     public async Task RestartRetainsCheckLeaseFencingAndSuccessfulResponse()
     {
-        var tx = new SqliteTransactions(Database()); var c = DomainTests.Check();
+        var tx = new NpgsqlTransactions(Database()); var c = DomainTests.Check();
         c.Claim("actor", "token", DomainTests.Now, TimeSpan.FromMinutes(1), false);
         await tx.Run<CheckView>(null, s => { s.Checks.Save(c); return new(CheckView.From(c)); }, default);
         var first = await new RecordVerdict(tx, new FixedClock()).Execute(Identity(), c.Id, "token", Verdict.Incorrect, default);
-        var restarted = new SqliteTransactions(Database());
+        var restarted = new NpgsqlTransactions(Database());
         var replay = await new RecordVerdict(restarted, new OfflineClock()).Execute(Identity(), c.Id, "token", Verdict.Incorrect, default);
         Assert.Equal(first.Value.Revision, replay.Value.Revision); Assert.Equal(first.Value.History, replay.Value.History);
         Assert.Equal("IDEMPOTENCY_KEY_REUSED", (await Assert.ThrowsAsync<DomainFailure>(() =>
@@ -30,7 +30,7 @@ public sealed class PersistenceTests : IDisposable
     [Fact]
     public async Task TransactionRollsBackAggregateAndOutboxTogether()
     {
-        var database = Database(); var tx = new SqliteTransactions(database); var c = DomainTests.Check();
+        var database = Database(); var tx = new NpgsqlTransactions(database); var c = DomainTests.Check();
         await Assert.ThrowsAsync<InvalidOperationException>(() => tx.Run<int>(null, s =>
         {
             s.Checks.Save(c); s.Events.Add(Event()); throw new InvalidOperationException("failure before commit");
@@ -41,13 +41,13 @@ public sealed class PersistenceTests : IDisposable
     [Fact]
     public async Task SeparateConnectionsCannotOverconsumeQuota()
     {
-        var tx = new SqliteTransactions(Database());
+        var tx = new NpgsqlTransactions(Database());
         await tx.Run<int>(null, s => { s.Quotas.Save(new("game", 1)); return new(0); }, default);
         async Task<string> Consume()
         {
             try
             {
-                await Task.Run(() => new SqliteTransactions(Database()).Run<int>(null, s =>
+                await Task.Run(() => new NpgsqlTransactions(Database()).Run<int>(null, s =>
                 {
                     var quota = s.Quotas.Get("game"); quota.Use(); s.Quotas.Save(quota); return new(quota.Used);
                 }, default)); return "success";
@@ -61,32 +61,34 @@ public sealed class PersistenceTests : IDisposable
     [Fact]
     public async Task SqlUniqueConstraintsProtectReceiptAndAppealIdentity()
     {
-        var tx = new SqliteTransactions(Database()); var first = DomainTests.Checked();
+        var tx = new NpgsqlTransactions(Database()); var first = DomainTests.Checked();
         await tx.Run<int>(null, s => { s.Checks.Save(first); s.Appeals.Save(Appeal.Open("first", first, "request")); return new(0); }, default);
         var duplicate = AnswerCheck.Create("different", first.Receipt, "4");
-        await Assert.ThrowsAsync<SqliteException>(() => tx.Run<int>(null, s => { s.Checks.Save(duplicate); return new(0); }, default));
-        await Assert.ThrowsAsync<SqliteException>(() => tx.Run<int>(null, s =>
+        await Assert.ThrowsAsync<PostgresException>(() => tx.Run<int>(null, s => { s.Checks.Save(duplicate); return new(0); }, default));
+        await Assert.ThrowsAsync<PostgresException>(() => tx.Run<int>(null, s =>
         {
             s.Appeals.Save(Appeal.Open("second", first, "request")); return new(0);
         }, default));
     }
     [Fact]
-    public async Task FailedDeliveryRetainsExactEventAcrossDispatcherRestart()
+    public async Task RejectedDeliveryDoesNotBlockTheBatchAndKeepsItsIdAcrossRestart()
     {
-        var database = Database(); var tx = new SqliteTransactions(database); var message = Event();
-        await tx.Run<int>(null, s => { s.Events.Add(message); return new(0); }, default);
-        var offline = new RecordingPublisher { Available = false };
+        var database = Database(); var tx = new NpgsqlTransactions(database); var message = Event();
+        var next = message with { EventId = "next", AggregateId = "other-game", Data = new CompletionEventData("other-game", 1, []) };
+        await tx.Run<int>(null, s => { s.Events.Add(message); s.Events.Add(next); return new(0); }, default);
+        var offline = new RecordingPublisher { RejectedEventId = message.EventId };
         await Assert.ThrowsAsync<DomainFailure>(() => new OutboxDispatcher(database, offline).Drain(default));
+        await Assert.ThrowsAsync<DomainFailure>(() => new OutboxDispatcher(database, offline).Drain(default));
+        Assert.Equal(new[] { message.EventId, next.EventId, message.EventId }, offline.Messages.Select(e => e.EventId));
         var online = new RecordingPublisher();
         Assert.Equal(1, await new OutboxDispatcher(Database(), online).Drain(default));
         Assert.Equal(message.EventId, Assert.Single(online.Messages).EventId);
-        Assert.Equal(message.EventId, Assert.Single(offline.Messages).EventId);
         Assert.Equal(0, await new OutboxDispatcher(Database(), online).Drain(default));
     }
     [Fact]
     public async Task DuplicateDeliveryUsesPersistedCaseWithoutExternalDependencies()
     {
-        var tx = new SqliteTransactions(Database()); var c = DomainTests.Check();
+        var tx = new NpgsqlTransactions(Database()); var c = DomainTests.Check();
         await tx.Run<int>(null, s => { s.Checks.Save(c); return new(0); }, default);
         var result = await new ReceiveReceipt(tx, new OfflineReceipts(), new OfflineTasks())
             .Execute(Identity(), "new-event", c.Receipt, default);
@@ -100,12 +102,12 @@ public sealed class PersistenceTests : IDisposable
         new CompletionEventData("game", 1, []));
     private sealed class RecordingPublisher : IEventPublisher
     {
-        public bool Available { get; init; } = true;
+        public string? RejectedEventId { get; init; }
         public List<ReviewEvent> Messages { get; } = [];
         public Task Publish(ReviewEvent message, CancellationToken cancellationToken)
         {
             Messages.Add(message);
-            return Available ? Task.CompletedTask : Task.FromException(new DomainFailure("OFFLINE", FailureKind.Dependency));
+            return message.EventId == RejectedEventId ? Task.FromException(new DomainFailure("OFFLINE", FailureKind.Dependency)) : Task.CompletedTask;
         }
     }
     private sealed class FixedClock : IClock { public Task<DateTimeOffset> Now(CancellationToken ct) => Task.FromResult(DomainTests.Now); }
@@ -114,7 +116,7 @@ public sealed class PersistenceTests : IDisposable
     private sealed class OfflineTasks : ITaskAnswers { public Task<string> Get(string id, CancellationToken ct) => throw new InvalidOperationException("Task dependency called"); }
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
+        NpgsqlConnection.ClearAllPools();
         if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
     }
 }
