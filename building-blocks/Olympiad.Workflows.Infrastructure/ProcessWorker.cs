@@ -22,7 +22,16 @@ public sealed class ProcessWorker(Coordinator coordinator,IEnumerable<IProcessPr
         {
             try
             {
-                foreach(var probe in probes) await probe.PollAsync(ct);
+                foreach (var probe in probes)
+                {
+                    try { await probe.PollAsync(ct); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                    catch (Exception exception)
+                    {
+                        logger.LogWarning(exception, "Checkpoint probe failed: {Probe}; saved commands can still run", probe.GetType().Name);
+                    }
+                }
+                ct.ThrowIfCancellationRequested();
                 if(await coordinator.RunAsync(null,Guid.NewGuid().ToString(),ct)) continue;
             }
             catch(OperationCanceledException) when(ct.IsCancellationRequested) { return; }
