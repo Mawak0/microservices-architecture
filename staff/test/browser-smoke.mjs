@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { app } from '../server/app.mjs';
 import { Sessions } from '../server/session.mjs';
+import { postReceipt } from '../../demo/receipt-request.mjs';
 
 const demo = 'http://127.0.0.1:19180';
 const services = {
@@ -44,11 +45,14 @@ async function issuePhoto(game, task, teamId = game.teamId) {
   return { blank, base64: image.split(',')[1] };
 }
 
-function submitPhoto(game, photo) {
-  return api(demo + '/api/intake/receipts', { role: 'observer', body: {
+async function submitPhoto(game, photo) {
+  const response = await postReceipt(demo + '/api/intake/receipts', {
     gameId: game.id, qrToken: photo.blank.qrToken, imageBase64: photo.base64,
     imageMediaType: 'image/png', legibilityConfirmed: true,
-  } });
+  });
+  const result = await response.text();
+  assert.ok(response.ok, `Photo submission returned ${response.status}: ${result}`);
+  return JSON.parse(result);
 }
 
 const [first, second] = await Promise.all(game.tasks.slice(0, 2)
@@ -233,7 +237,7 @@ try {
   console.log('PASS Браузер сохранил неподтверждённый оригинал и ключ после переключения раздела, перезагрузки и второй вкладки');
   await capture.getByRole('button', { name: 'Снимок чёткий — отправить' }).click();
   await waitFor('The server did not accept the original submission', () => firstStatus);
-  assert.ok(firstStatus < 300, `The original submission returned ${firstStatus}`);
+  assert.equal(firstStatus, 202, "The original submission must acknowledge the saved upload");
   assert.match(firstOperation, /^\/operations\/[a-zA-Z0-9_-]+$/);
   const statusReply = await observer.request.get(new URL('/api/intake' + firstOperation, origin).href, {
     headers: { 'X-Staff-Actor': 'demo-observer', 'X-Staff-Game': game.id },
