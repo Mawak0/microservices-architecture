@@ -23,3 +23,10 @@ public sealed record IntakeClosed(string EventId, DateTimeOffset OccurredAt, str
 {
     public override string Type => nameof(IntakeClosed);
 }
+
+// Internal outbox entry consumed by the image storage adapter.
+public sealed record UploadAbandoned(string EventId, DateTimeOffset OccurredAt, string AggregateId)
+    : IntakeEvent(EventId, OccurredAt, AggregateId)
+{
+    public override string Type => nameof(UploadAbandoned);
+}

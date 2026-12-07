@@ -97,6 +97,16 @@ public sealed class PersistenceAndApplicationTests
         };
         Assert.Equal(IntakeError.IntakeClosed, (await Assert.ThrowsAsync<IntakeException>(() => fixture.Accept.ExecuteAsync(fixture.Command, new("accept", "key", "body"), default))).Error);
         Assert.Empty((await new GetIntakeSession(fixture.Database).ExecuteAsync("game", default)).ReceiptIds);
+        var orphan = Assert.Single(fixture.Images.Stored);
+        var reopened = new SqliteDatabase(fixture.ConnectionString);
+        await reopened.InitializeAsync();
+        var publisher = new RecordingPublisher();
+        var delivery = new DeliverPendingEvent(reopened, publisher, fixture.Clock, fixture.Images);
+        Assert.Null(await reopened.ExecuteAsync((tx, ct) => tx.Receipts.FindAsync(orphan, ct), default));
+        Assert.False(await reopened.ExecuteAsync((tx, ct) => tx.Submissions.ExistsForBlankAsync("blank", ct), default));
+        while (await delivery.ExecuteAsync(default)) { }
+        Assert.Empty(fixture.Images.Stored);
+        Assert.IsType<IntakeClosed>(Assert.Single(publisher.Events));
     }
     [Fact]
     public async Task RestartRecoveryUsesPersistedVerifiedBytesAndStableReceiptIdentity()
@@ -158,7 +168,7 @@ public sealed class PersistenceAndApplicationTests
         using var fixture = new Fixture(); await fixture.InitializeAsync(); await fixture.OpenGameAsync();
         await fixture.Accept.ExecuteAsync(fixture.Command, new("accept", "event-retry", "body"), default);
         var publisher = new RecordingPublisher { Failure = new HttpRequestException("offline") };
-        var delivery = new DeliverPendingEvent(fixture.Database, publisher, fixture.Clock);
+        var delivery = new DeliverPendingEvent(fixture.Database, publisher, fixture.Clock, fixture.Images);
         await Assert.ThrowsAsync<HttpRequestException>(() => delivery.ExecuteAsync(default));
         Assert.False(await delivery.ExecuteAsync(default));
         fixture.Clock.Now = fixture.Clock.Now.AddMilliseconds(251); publisher.Failure = null;
@@ -175,7 +185,7 @@ public sealed class PersistenceAndApplicationTests
         var accepted = await fixture.Accept.ExecuteAsync(fixture.Command, new("accept", "lease", "body"), default);
         var stranded = await fixture.Database.ExecuteAsync((tx, ct) => tx.Outbox.ClaimAsync("stopped-process", fixture.Clock.Now, fixture.Clock.Now.AddSeconds(30), ct), default);
         var reopened = new SqliteDatabase(fixture.ConnectionString);
-        var publisher = new RecordingPublisher(); var delivery = new DeliverPendingEvent(reopened, publisher, fixture.Clock);
+        var publisher = new RecordingPublisher(); var delivery = new DeliverPendingEvent(reopened, publisher, fixture.Clock, fixture.Images);
         fixture.Clock.Now = fixture.Clock.Now.AddSeconds(10);
         Assert.False(await delivery.ExecuteAsync(default)); Assert.Empty(publisher.Events);
         fixture.Clock.Now = fixture.Clock.Now.AddSeconds(21);
@@ -192,9 +202,9 @@ public sealed class PersistenceAndApplicationTests
         await fixture.Accept.ExecuteAsync(fixture.Command, new("accept", "cancel-event", "body"), default);
         using var cancellation = new CancellationTokenSource();
         var publisher = new RecordingPublisher { BeforePublish = () => cancellation.Cancel() };
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new DeliverPendingEvent(fixture.Database, publisher, fixture.Clock).ExecuteAsync(cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new DeliverPendingEvent(fixture.Database, publisher, fixture.Clock, fixture.Images).ExecuteAsync(cancellation.Token));
         publisher.BeforePublish = null;
-        var resumed = new DeliverPendingEvent(new SqliteDatabase(fixture.ConnectionString), publisher, fixture.Clock);
+        var resumed = new DeliverPendingEvent(new SqliteDatabase(fixture.ConnectionString), publisher, fixture.Clock, fixture.Images);
         Assert.False(await resumed.ExecuteAsync(default));
         fixture.Clock.Now = fixture.Clock.Now.AddSeconds(31);
         Assert.True(await resumed.ExecuteAsync(default)); Assert.Equal(publisher.Events[0].EventId, publisher.Events[1].EventId);
@@ -300,9 +310,16 @@ public sealed class PersistenceAndApplicationTests
         public bool Unavailable { get; set; }
         public Func<Task>? OnSave { get; set; }
         public byte[]? LastBytes { get; private set; }
+        public HashSet<string> Stored { get; } = [];
+        public Task DeleteAsync(string receiptId, CancellationToken ct)
+        {
+            Stored.Remove(receiptId);
+            return Task.CompletedTask;
+        }
         public async Task<string> SaveAsync(string receiptId, string blankId, ReadOnlyMemory<byte> image, string mediaType, CancellationToken ct)
         {
             if (Unavailable) throw new IntakeException(IntakeError.StorageUnavailable, "offline");
+            Stored.Add(receiptId);
             LastBytes = image.ToArray(); if (OnSave is not null) await OnSave(); ct.ThrowIfCancellationRequested();
             return $"image://{receiptId}";
         }

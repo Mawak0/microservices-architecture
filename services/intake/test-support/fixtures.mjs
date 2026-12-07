@@ -12,6 +12,7 @@ const roles = {
 
 export function createFixtureServer() {
   const scenarios = new Map(), teams = new Map(), tasks = new Map();
+  const abandonedImages = new Set();
   const blanks = new Map(), receipts = new Map(), images = new Map(), events = new Map();
   let sinkAvailable = true, clockOffsetMs = 0;
   const nowMs = () => Date.now() + clockOffsetMs;
@@ -123,12 +124,19 @@ export function createFixtureServer() {
       if (req.method === 'POST' && path === '/blank-verifications') {
         const b = blanks.get(body.qrToken); return b ? reply(res, 200, b) : error(res, 422, 'INVALID_QR');
       }
+      if (req.method === 'DELETE' && path.startsWith('/images/')) {
+        const id = decodeURIComponent(path.split('/').at(-1));
+        abandonedImages.add(id);
+        images.delete(id);
+        res.writeHead(204); return res.end();
+      }
       if (req.method === 'POST' && path === '/images') {
         const b = [...blanks.values()].find(b => b.id === body.blankId);
         if (!b) return error(res, 422, 'UNKNOWN_BLANK');
         if (!scenarios.get(b.gameId).options.storageAvailable) return error(res, 503, 'STORAGE_UNAVAILABLE');
         if (!body.dataBase64 || !body.receiptId) return error(res, 422, 'INVALID_IMAGE');
         const id = body.receiptId, imageRef = `http://${req.headers.host}/images/${id}`;
+        if (abandonedImages.has(id)) return error(res, 409, 'IMAGE_ABANDONED');
         images.set(id, { id, gameId: b.gameId, ...body, imageRef }); return reply(res, 201, { imageRef });
       }
       if (req.method === 'GET' && path.startsWith('/images/')) {

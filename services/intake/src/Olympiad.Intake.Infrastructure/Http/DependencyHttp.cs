@@ -32,6 +32,12 @@ internal sealed class DependencyHttp(HttpClient client)
         using var response = await SendAsync(() => client.SendAsync(request, ct));
         if (!response.IsSuccessStatusCode) throw new IntakeException(IntakeError.DependencyUnavailable, "Event transport is unavailable.");
     }
+    public async Task DeleteAsync(string path, CancellationToken ct)
+    {
+        using var response = await SendAsync(() => client.DeleteAsync(path, ct));
+        if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
+            throw new IntakeException(IntakeError.StorageUnavailable, "The abandoned image could not be removed.");
+    }
     private static async Task<HttpResponseMessage> SendAsync(Func<Task<HttpResponseMessage>> send)
     {
         try { return await send(); }

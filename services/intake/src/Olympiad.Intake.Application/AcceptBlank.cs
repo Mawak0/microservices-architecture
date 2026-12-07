@@ -63,10 +63,10 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
             break;
         }
         try { return new(await finalizer.ExecuteAsync(pending, ct), false); }
-        catch (IntakeException exception) when (exception.Error is IntakeError.StorageUnavailable or IntakeError.IntakeClosed or IntakeError.TeamNotAdmitted)
+        catch (IntakeException exception) when (exception.Error == IntakeError.StorageUnavailable || SubmissionFinalizer.IsDefinitive(exception.Error))
         {
-            // Definitive rejection or failed storage frees the blank. Cancellation and transient failures retain recovery bytes.
-            await store.ExecuteAsync(async (tx, token) => { await tx.Submissions.RemoveAsync(pending.ReceiptId, pending.WorkerToken, token); return true; }, CancellationToken.None);
+            if (!await finalizer.AbandonAsync(pending, exception, CancellationToken.None))
+                throw new IntakeException(IntakeError.IntakeBusy, "Upload reservation ownership changed.");
             throw;
         }
     }

@@ -69,6 +69,7 @@ public sealed class AcceptanceStorageTests : IDisposable
         public Task<BlankBinding> VerifyAsync(string token, CancellationToken ct) => Task.FromResult(new BlankBinding("blank", "game", "team", "task", "1"));
         public Task<string> SaveAsync(string receiptId, string blankId, ReadOnlyMemory<byte> image, string mediaType, CancellationToken ct)
             => StorageUnavailable ? throw new IntakeException(IntakeError.StorageUnavailable, "Storage down") : Task.FromResult("protected://answer");
+        public Task DeleteAsync(string receiptId, CancellationToken ct) => Task.CompletedTask;
         public string Decode(ReadOnlyMemory<byte> image, string mediaType) => "registered";
         public ValueTask<DateTimeOffset> NowAsync(CancellationToken ct) => ValueTask.FromResult(Now);
     }

@@ -65,6 +65,8 @@ public sealed class HttpImageStorage(HttpClient client) : IImageStorage
         catch (IntakeException exception) when (exception.Error == IntakeError.DependencyUnavailable)
         { throw new IntakeException(IntakeError.StorageUnavailable, "The verified image could not be durably stored."); }
     }
+    public Task DeleteAsync(string receiptId, CancellationToken ct) =>
+        http.DeleteAsync($"images/{Uri.EscapeDataString(receiptId)}", ct);
     private sealed record ImageDocument(string ImageRef);
 }
 

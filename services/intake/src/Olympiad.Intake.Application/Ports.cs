@@ -11,6 +11,7 @@ public interface IImageStorage
 {
     Task<string> SaveAsync(string receiptId, string blankId, ReadOnlyMemory<byte> image,
         string mediaType, CancellationToken cancellationToken);
+    Task DeleteAsync(string receiptId, CancellationToken cancellationToken);
 }
 public interface IEventPublisher { Task PublishAsync(IntakeEvent message, CancellationToken cancellationToken); }
 public sealed record Actor(string UserId, IReadOnlySet<string> Roles);
@@ -18,13 +19,15 @@ public interface IIdentityProvider { Task<Actor?> IntrospectAsync(string token, 
 
 public sealed record OperationIdentity(string Scope, string Key, string Fingerprint);
 public sealed record SessionSnapshot(string GameId, int AdmissionVersion, string Status, IReadOnlyList<string> ReceiptIds);
-public sealed record OperationResult(string? ReceiptId = null, SessionSnapshot? Session = null);
+public sealed record SubmissionRejection(IntakeError Error, string Message);
+public sealed record OperationResult(string? ReceiptId = null, SessionSnapshot? Session = null, SubmissionRejection? Rejection = null);
 public sealed record SavedOperation(string Fingerprint, OperationResult Result)
 {
     public OperationResult Match(OperationIdentity identity)
     {
         if (Fingerprint != identity.Fingerprint)
             throw new IntakeException(IntakeError.IdempotencyKeyReused, "The idempotency key belongs to a different request.");
+        if (Result.Rejection is { } rejection) throw new IntakeException(rejection.Error, rejection.Message);
         return Result;
     }
 }
