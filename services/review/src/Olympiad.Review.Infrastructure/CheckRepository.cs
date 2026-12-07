@@ -5,6 +5,8 @@ internal sealed class CheckRepository(DatabaseScope database) : ICheckRepository
 {
     public AnswerCheck? Find(string id) => Restore(database.Read<CheckSnapshot>(
         "SELECT snapshot FROM checks WHERE id=@id", ("@id", id)));
+    public AnswerCheck? FindForUpdate(string id) => Restore(database.Read<CheckSnapshot>(
+        "SELECT snapshot FROM checks WHERE id=@id FOR UPDATE", ("@id", id)));
     public AnswerCheck? FindByReceipt(string receiptId) => Restore(database.Read<CheckSnapshot>(
         "SELECT snapshot FROM checks WHERE receipt_id=@id", ("@id", receiptId)));
     public IReadOnlyList<AnswerCheck> ForGame(string gameId) => database.ReadMany<CheckSnapshot>(

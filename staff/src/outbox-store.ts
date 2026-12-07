@@ -1,10 +1,10 @@
 import { ApiError } from './api';
-import { assignmentAction, canRetryPhoto, pendingAssignment, type Job, type JobStore } from './queue';
+import { assignmentAction, canRetryPhoto, pendingAssignment, pendingJob, type Job, type JobStore } from './queue';
 
 const sameRecord = (current?: Job, previous?: Job) => !!current && !!previous &&
   current.actorId === previous.actorId && current.gameId === previous.gameId &&
   current.key === previous.key && (current.localVersion ?? 0) === (previous.localVersion ?? 0);
-const pending = (job: Job) => job.state === 'queued' || job.state === 'accepted';
+const pending = pendingJob;
 
 export class OutboxStore implements JobStore {
   private readonly opened: Promise<IDBDatabase>;
