@@ -13,6 +13,19 @@ public sealed class DomainTests
     private static void Code(string code, Action action) => Assert.Equal(code, Assert.Throws<DomainFailure>(action).Code);
 
     [Fact]
+    public void StaleProfileDoesNotReportManifestFromNewerAdmission()
+    {
+        var check = Checked();
+        var completion = new GameReviewCompletion("game");
+        completion.Receive(2, [check.Receipt.Id, "other"], 2);
+        var stale = completion.Assess(Game(1), Now, [check], []);
+        Assert.Equal(1, stale.AdmissionVersion);
+        Assert.False(stale.ManifestReceived);
+        Assert.False(stale.Complete);
+        Assert.Empty(stale.MissingReceiptIds);
+        Assert.True(completion.Assess(Game(2), Now, [check], []).ManifestReceived);
+    }
+    [Fact]
     public void ExpiryAndReassignmentFenceOldTokenEvenForSameActor()
     {
         var c = Check(); c.Claim("actor", "first", Now, TimeSpan.FromMinutes(1), false);

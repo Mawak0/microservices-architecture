@@ -26,20 +26,26 @@ interface RemoteStatus { status: string; resourceId?: string; code?: string; las
 export const assignmentAction = (job: Command) => job.service === 'review' && !!job.token &&
   /^\/(?:checks\/[^/]+\/(?:verdict|retakes|release)|appeals\/[^/]+\/(?:resolve|release))$/.test(job.path);
 export const pendingAssignment = (job: Job, token?: string) =>
-  !!token && job.token === token && assignmentAction(job) && pending(job.state);
+  !!token && job.token === token && assignmentAction(job) && pendingJob(job);
 const pending = (state: JobState) => state === 'queued' || state === 'accepted';
+// An older cabinet may already have stored the temporary gateway refusal as a conflict.
+// Recover those commands under their original key instead of treating them as terminal.
+export const pendingJob = (job: Job) => pending(job.state) ||
+  (job.state === 'conflict' && job.error === 'GAME_ACCESS_DENIED');
 // A new key is safe only after a definitive business rejection that can stop
 // applying when the admission state changes. A transport error, status lookup
 // failure or a stale retake must never create another submission.
 export function canRetryPhoto(job: Job): boolean {
   if (job.state !== 'conflict' || job.service !== 'intake' ||
-      (job.method ?? 'POST') !== 'POST' ||
-      job.error !== 'RETAKE_APPROVAL_REQUIRED') return false;
+      (job.method ?? 'POST') !== 'POST') return false;
   const body = job.body as { qrToken?: string; imageBase64?: string; imageMediaType?: string;
     legibilityConfirmed?: boolean; gameId?: string; retakeId?: string; checkId?: string } | undefined;
   if (body?.legibilityConfirmed !== true || !body.qrToken || !body.imageBase64 ||
       !['image/png', 'image/jpeg'].includes(body.imageMediaType ?? '')) return false;
-  return /^\/receipts\/[^/]+\/retakes$/.test(job.path) && !!body.retakeId && !!body.checkId;
+  if (job.path === '/receipts') return body.gameId === job.gameId &&
+    (job.error === 'INTAKE_CLOSED' || job.error === 'TEAM_NOT_ADMITTED');
+  return job.error === 'RETAKE_APPROVAL_REQUIRED' &&
+    /^\/receipts\/[^/]+\/retakes$/.test(job.path) && !!body.retakeId && !!body.checkId;
 }
 
 type Lock = (name: string, run: () => Promise<void>) => Promise<unknown>;
@@ -67,7 +73,7 @@ export class OperationQueue {
   list() { return this.store.list(this.api.actorId); }
 
   async remove(job: Job) {
-    if (job.actorId !== this.api.actorId || pending(job.state)) return;
+    if (job.actorId !== this.api.actorId || pendingJob(job)) return;
     if (await this.store.delete(job)) this.notify();
   }
 
@@ -81,7 +87,7 @@ export class OperationQueue {
   flush(): Promise<unknown> {
     if (!this.running) {
       this.running = this.lock('olympiad-outbox:' + this.api.actorId, async () => {
-        const jobs = (await this.list()).filter(job => pending(job.state)).sort((a, b) => a.createdAt - b.createdAt);
+        const jobs = (await this.list()).filter(pendingJob).sort((a, b) => a.createdAt - b.createdAt);
         for (const job of jobs) {
           const updated = await advance(job, this.api);
           if (updated !== job && await this.store.update(job, updated)) this.notify();
@@ -95,30 +101,36 @@ export class OperationQueue {
 }
 
 export async function advance(job: Job, api: Pick<StaffApi, 'read' | 'submit'>): Promise<Job> {
+  if (job.state === 'conflict' && job.error === 'GAME_ACCESS_DENIED')
+    return { ...job, state: job.operation ? 'accepted' : 'queued' };
   try {
     if (job.operation) {
       const status = await api.read<RemoteStatus>(job.service, job.operation, AbortSignal.timeout(8_000), job.gameId);
       if (status.status === 'Completed') return complete(job, status.resourceId);
       if (status.status === 'Failed') return { ...job, state: 'conflict', error: status.lastError ?? status.code ?? 'REQUEST_FAILED' };
-      return job;
+      return job.error === 'GAME_ACCESS_DENIED' ? { ...job, error: undefined } : job;
     }
     const response = await api.submit(job, AbortSignal.timeout(12_000));
     const location = pendingOperation(response);
     if (location) {
       if (!/^\/operations\/[a-zA-Z0-9_-]+$/.test(location)) throw new ApiError(422, 'INVALID_OPERATION');
-      return { ...job, operation: location, state: 'accepted' };
+      return { ...job, operation: location, state: 'accepted', error: undefined };
     }
     const data = await json<{ id?: string } | undefined>(response);
     return complete(job, data?.id);
   } catch (error) {
     if (!(error instanceof ApiError)) return job;
+    // This gateway refusal occurs before forwarding the command. Keep the original
+    // request and operation ID; access can be restored and a fresh key is not safe.
+    if (error.status === 403 && error.code === 'GAME_ACCESS_DENIED')
+      return job.error === error.code ? job : { ...job, error: error.code };
     // Losing access to the status endpoint does not prove the accepted request failed.
-    if (job.operation) return error.status === 404 ? { ...job, operation: undefined, state: 'queued' } : job;
+    if (job.operation) return error.status === 404 ? { ...job, operation: undefined, state: 'queued', error: undefined } : job;
     if ([401, 408, 429].includes(error.status) || error.status >= 500 || error.code === 'SESSION_CHANGED') return job;
     return { ...job, state: 'conflict', error: error.code };
   }
 }
 
 function complete(job: Job, resultId?: string): Job {
-  return { ...job, body: undefined, token: undefined, state: 'done', resultId };
+  return { ...job, body: undefined, token: undefined, state: 'done', resultId, error: undefined };
 }

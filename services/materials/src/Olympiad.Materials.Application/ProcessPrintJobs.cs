@@ -18,6 +18,11 @@ public sealed class ProcessPrintJobs(IMaterialsTransactions transactions, IPdfRe
         byte[] bytes;
         try { bytes = await renderer.RenderAsync(job.Snapshot, cancellationToken); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (AnswerSheetOverflowException exception)
+        {
+            await FailOwnedAsync(job.Id, token, new("PDF_ANSWER_SHEET_OVERFLOW", exception.Message), cancellationToken);
+            return true;
+        }
         catch (Exception exception)
         {
             await FailOwnedAsync(job.Id, token,

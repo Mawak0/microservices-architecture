@@ -102,7 +102,12 @@ it('exchanges the code once and proxies only data for the current user and sessi
     } });
     const Cookie = callback.headers.getSetCookie()[0].split(';')[0];
     expect((await call('/api/session', { headers: { Cookie } })).status).toBe(200);
-    expect((await call('/api/context', { headers: { Cookie } })).status).toBe(200);
+    expect((await call('/api/context', { headers: { Cookie, 'X-Staff-Actor': 'olga' } })).status).toBe(200);
+    expect((await call('/api/context', { headers: { Cookie } })).status).toBe(409);
+    const staleDirectory = await call('/api/context', { headers: { Cookie, 'X-Staff-Actor': 'ivan' } });
+    expect(staleDirectory.status).toBe(409);
+    expect(await staleDirectory.json()).toEqual({ code: 'SESSION_CHANGED' });
+    expect((await call('/api/session', { headers: { Cookie, 'X-Staff-Actor': 'ivan' } })).status).toBe(409);
     const headers = { Cookie, 'X-Staff-Actor': 'olga', 'X-Staff-Game': 'game', Origin: 'https://staff.example' };
     expect((await call('/api/intake/receipts', { headers: { ...headers, 'X-Staff-Actor': 'ivan' } })).status).toBe(409);
     expect((await call('/api/review/integrations/receipts', { headers })).status).toBe(404);

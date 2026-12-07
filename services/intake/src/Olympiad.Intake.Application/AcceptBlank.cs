@@ -13,6 +13,19 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
 
     public async Task<AcceptedBlank> ExecuteAsync(SubmitBlank command, OperationIdentity operation, CancellationToken ct)
     {
+        try { return await ExecuteCoreAsync(command, operation, ct); }
+        catch (IntakeException exception) when (!exception.IsRetryable && exception.Error != IntakeError.IdempotencyKeyReused)
+        {
+            // A replay may fail admission checks while the original request is still
+            // uploading. Return no definitive rejection until the original settles.
+            var accepted = await SettleUnreservedRejectionAsync(operation, exception, ct);
+            if (accepted is not null) return new(accepted, true);
+            throw;
+        }
+    }
+
+    private async Task<AcceptedBlank> ExecuteCoreAsync(SubmitBlank command, OperationIdentity operation, CancellationToken ct)
+    {
         var replay = await ReplayAsync(operation, ct);
         if (replay is not null) return new(replay, true);
         if (!command.LegibilityConfirmed)
@@ -64,15 +77,34 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
             break;
         }
         try { return new(await finalizer.ExecuteAsync(pending, ct), false); }
-        catch (IntakeException exception) when (exception.Error is IntakeError.StorageUnavailable or IntakeError.IntakeClosed or IntakeError.TeamNotAdmitted)
+        catch (IntakeException exception) when (!exception.IsRetryable || exception.Error == IntakeError.StorageUnavailable)
         {
             // A late worker cannot compensate an upload whose receipt was already accepted or reassigned.
-            var rejected=await finalizer.AbandonAsync(pending,CancellationToken.None);
+            var rejected=await finalizer.AbandonAsync(pending, exception, CancellationToken.None);
             if(rejected.Accepted is not null) return new(rejected.Accepted,true);
             if(rejected.Compensate) throw new IntakeException(exception.Error,exception.Message) {CompensationResourceId=pending.ReceiptId};
             throw new IntakeException(IntakeError.IntakeBusy,"Another worker owns this submission; retry with the same key.");
         }
     }
+
+    private Task<Receipt?> SettleUnreservedRejectionAsync(OperationIdentity operation, IntakeException exception, CancellationToken ct) =>
+        store.ExecuteAsync<Receipt?>(async (tx, token) =>
+        {
+            var prior = await tx.Operations.FindAsync(operation, token);
+            if (prior is not null)
+                return await tx.Receipts.FindAsync(prior.Match(operation).ReceiptId!, token)
+                    ?? throw new InvalidOperationException("The saved acceptance has no receipt.");
+            var pending = await tx.Submissions.FindForOperationAsync(operation, token);
+            if (pending is not null)
+            {
+                if (pending.Operation.Fingerprint != operation.Fingerprint)
+                    throw new IntakeException(IntakeError.IdempotencyKeyReused, "The key belongs to a different pending request.");
+                throw new IntakeException(IntakeError.IntakeBusy, "The original upload is still pending; retry with the same key.");
+            }
+            await tx.Operations.SaveAsync(operation, new()
+                { Rejection = new(exception.Error, exception.Message, exception.CompensationResourceId) }, token);
+            return null;
+        }, ct);
 
     private Task<Receipt?> ReplayAsync(OperationIdentity operation, CancellationToken ct) => store.ExecuteAsync(async (tx, token) =>
     {

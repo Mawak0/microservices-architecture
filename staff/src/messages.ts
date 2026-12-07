@@ -3,7 +3,7 @@ import { ApiError } from './api';
 const errors: Record<string, string> = {
   UNAUTHENTICATED: 'Войдите в кабинет, чтобы продолжить.',
   FORBIDDEN: 'Для этого действия нужна другая роль.',
-  GAME_ACCESS_DENIED: 'Доступ к этой игре изменился. Выберите доступную игру.',
+  GAME_ACCESS_DENIED: 'Доступ к этой игре изменился. Сохранённые действия ожидают восстановления доступа.',
   ASSIGNMENT_ACTION_PENDING: 'Решение по этому назначению уже сохранено в очереди.',
   RETAKE_ALREADY_STORED: 'Новый снимок уже принят. Отмена невозможна.',
   SESSION_CHANGED: 'Учётная запись изменилась. Обновите страницу.',
