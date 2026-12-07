@@ -31,12 +31,7 @@ internal static class Endpoints
         app.MapPost("/receipts", async (HttpContext context, AcceptBlank useCase) =>
         {
             var request = await ReadAsync<BlankRequest>(context);
-            if (request.QrToken is null || request.ImageBase64 is null || request.ImageMediaType is null)
-                throw new IntakeException(IntakeError.ValidationError, "All required text fields must be strings.");
-            byte[] image;
-            try { image = Convert.FromBase64String(request.ImageBase64); }
-            catch (FormatException) { throw new IntakeException(IntakeError.InvalidImage, "Image is not valid base64."); }
-            var result = await useCase.ExecuteAsync(new(request.QrToken, image, request.ImageMediaType, request.LegibilityConfirmed),
+            var result = await useCase.ExecuteAsync(ParseUpload(request),
                 Identity(context, request), context.RequestAborted);
             return Results.Json(ReceiptResponse.From(result.Receipt), statusCode: result.Replayed ? 200 : 201);
         }).WithMetadata(new RequiredRoles("observer"));
@@ -49,6 +44,23 @@ internal static class Endpoints
             return Results.File(image.Bytes, image.ContentType);
         }).WithMetadata(new RequiredRoles("observer", "checker", "integration"));
     }
+    internal static void ValidateUpload(ReadOnlyMemory<byte> body, ImageLimits limits)
+    {
+        var request = JsonSerializer.Deserialize<BlankRequest>(body.Span, InputJson)
+            ?? throw new IntakeException(IntakeError.ValidationError, "A request body is required.");
+        ParseUpload(request).Validate(limits);
+    }
+
+    private static SubmitBlank ParseUpload(BlankRequest request)
+    {
+        if (request.QrToken is null || request.ImageBase64 is null || request.ImageMediaType is null)
+            throw new IntakeException(IntakeError.ValidationError, "All required text fields must be strings.");
+        byte[] image;
+        try { image = Convert.FromBase64String(request.ImageBase64); }
+        catch (FormatException) { throw new IntakeException(IntakeError.InvalidImage, "Image is not valid base64."); }
+        return new(request.QrToken, image, request.ImageMediaType, request.LegibilityConfirmed);
+    }
+
     private static async Task<T> ReadAsync<T>(HttpContext context) => await JsonSerializer.DeserializeAsync<T>(context.Request.Body, InputJson, context.RequestAborted)
         ?? throw new IntakeException(IntakeError.ValidationError, "A request body is required.");
     private static void ValidateVersion(int version)

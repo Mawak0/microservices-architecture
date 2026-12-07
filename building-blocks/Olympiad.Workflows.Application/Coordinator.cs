@@ -11,7 +11,7 @@ public interface IProcessMonitor { void Attempt(ProcessSnapshot process); }
 public interface IProcessProbe { Task PollAsync(CancellationToken cancellationToken); }
 public interface IProcessStore
 {
-    Task<ProcessSnapshot> AcceptAsync(Process process, CancellationToken cancellationToken);
+    Task<ProcessSnapshot> AcceptAsync(Process process, CancellationToken cancellationToken, Action? validateNew = null);
     Task<ProcessSnapshot?> FindAsync(string id, string actorId, CancellationToken cancellationToken);
     Task<ProcessSnapshot?> ClaimAsync(string? id, string token, DateTimeOffset now, TimeSpan lease, CancellationToken cancellationToken);
     Task FinishAsync(string id, string token, Execution execution, DateTimeOffset now, TimeSpan retry, TimeSpan checkpointTimeout, CancellationToken cancellationToken);
