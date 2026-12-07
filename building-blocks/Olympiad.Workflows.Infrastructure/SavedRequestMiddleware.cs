@@ -40,11 +40,22 @@ public sealed class SavedRequestMiddleware(RequestDelegate next,HttpWorkflowOpti
         var invocation=new Invocation(endpoint.RoutePattern.RawText!,context.Request.Method,context.Request.Path+context.Request.QueryString,
             JsonSerializer.Serialize(context.Request.RouteValues.ToDictionary(p=>p.Key,p=>p.Value?.ToString())),JsonSerializer.Serialize(headers),actor.Snapshot,arguments);
         ProcessSnapshot accepted;
-        try { accepted=await store.AcceptAsync(Process.Accept(Guid.NewGuid().ToString(),actor.Id,scope,key,fingerprint,invocation,options.Checkpoint(context.Request.Path),clock.UtcNow),context.RequestAborted); }
+        try
+        {
+            var process = Process.Accept(Guid.NewGuid().ToString(), actor.Id, scope, key, fingerprint,
+                invocation, options.Checkpoint(context.Request.Path), clock.UtcNow);
+            accepted = await store.AcceptAsync(process, context.RequestAborted, () => options.ValidateBeforeAccept?.Invoke(context, arguments));
+        }
         catch(ProcessKeyConflictException) { await Error(context,409,"IDEMPOTENCY_KEY_REUSED"); return; }
         var first=accepted.Status==ProcessStatus.Accepted && accepted.Attempts==0;
-        await coordinator.RunAsync(accepted.Id,Guid.NewGuid().ToString(),context.RequestAborted);
-        var current=await store.FindAsync(accepted.Id,actor.Id,context.RequestAborted) ?? throw new InvalidOperationException("Saved process disappeared.");
+        var background = options.RunInBackground(context.Request.Path);
+        var current = accepted;
+        if (!background)
+        {
+            await coordinator.RunAsync(accepted.Id, Guid.NewGuid().ToString(), context.RequestAborted);
+            current = await store.FindAsync(accepted.Id, actor.Id, context.RequestAborted)
+                ?? throw new InvalidOperationException("Saved process disappeared.");
+        }
         context.Response.Headers["Operation-Id"]=current.Id;
         context.Response.Headers["Operation-Status"]=current.Status.ToString();
         context.Response.Headers["Operation-Location"]="/operations/"+current.Id;
@@ -53,7 +64,12 @@ public sealed class SavedRequestMiddleware(RequestDelegate next,HttpWorkflowOpti
             context.Response.StatusCode=first?result.StatusCode:options.ReplayCode(context.Request.Path,result.StatusCode);
             context.Response.ContentType=result.ContentType; await context.Response.Body.WriteAsync(result.Body,context.RequestAborted);
         }
-        else { context.Response.StatusCode=202; await context.Response.WriteAsJsonAsync(View(current),context.RequestAborted); }
+        else
+        {
+            context.Response.StatusCode = 202;
+            if (background) context.Response.Headers.Location = "/operations/" + current.Id;
+            await context.Response.WriteAsJsonAsync(View(current), context.RequestAborted);
+        }
     }
     internal static object View(ProcessSnapshot process) => new
     {
