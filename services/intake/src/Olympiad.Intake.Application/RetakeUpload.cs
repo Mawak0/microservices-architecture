@@ -53,7 +53,7 @@ public sealed class RetakeUpload(IIntakeUnitOfWork store, IRetakeAuthorization a
             throw new IntakeException(IntakeError.RetakeConflict, "Retake is not valid for this receipt.");
         await CheckWindow(ticket, ct);
         await images.SaveAsync(receipt.Id, receipt.Blank.BlankId, command.Image, command.MediaType, ct);
-        var now = await CheckWindow(ticket, ct);
+        var currentGame = await CheckWindow(ticket, ct);
 
         return await store.ExecuteAsync(async (s, token) =>
         {
@@ -63,6 +63,10 @@ public sealed class RetakeUpload(IIntakeUnitOfWork store, IRetakeAuthorization a
                 throw new IntakeException(IntakeError.RetakeConflict, "This retake has already received a replacement.");
             if (!await s.Images.DecideRetakeAsync(ticket.Id, receipt.Id, ticket.ImageVersion, false, token))
                 throw new IntakeException(IntakeError.RetakeConflict, "This retake was cancelled.");
+            // A transaction may wait or retry after the remote authorization was read.
+            // The decision and image insert roll back if the deadline has passed.
+            var now = await clock.NowAsync(token);
+            RequireWindow(ticket, currentGame, now);
             var result = Reply(receipt, command.RetakeId, ticket.ImageVersion + 1);
             await s.Images.AddAsync(result, actorId, now, command.Image, command.MediaType, token);
             await s.Operations.SaveAsync(operation, new(receipt.Id, ImageVersion: result.ImageVersion), token);
@@ -76,15 +80,20 @@ public sealed class RetakeUpload(IIntakeUnitOfWork store, IRetakeAuthorization a
         }, ct);
     }
 
-    private async Task<DateTimeOffset> CheckWindow(RetakeAuthorization ticket, CancellationToken ct)
+    private async Task<Admission> CheckWindow(RetakeAuthorization ticket, CancellationToken ct)
     {
         var game = await games.GetAsync(ticket.GameId, ct);
         var now = await clock.NowAsync(ct);
+        RequireWindow(ticket, game, now);
+        return game;
+    }
+
+    private static void RequireWindow(RetakeAuthorization ticket, Admission game, DateTimeOffset now)
+    {
         if (game.Status is "completed" or "published" or "finished")
             throw new IntakeException(IntakeError.RetakeConflict, "Review is finalized.");
         if (!ticket.Approved && (ticket.RequiresApproval || now >= game.SubmissionDeadline))
             throw new IntakeException(IntakeError.RetakeApprovalRequired, "An administrator must approve this retake.");
-        return now;
     }
 
     private static StoredRetake Reply(Receipt receipt, string id, int version) =>
