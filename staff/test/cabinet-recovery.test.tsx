@@ -19,12 +19,19 @@ const photo: Job = { key: 'photo', actorId: 'audit', gameId: 'g', service: 'inta
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); sessionStorage.clear(); });
 
+async function renderReadyCabinet() {
+  const listen = vi.spyOn(window, 'addEventListener');
+  render(<StaffApp areas={[area]}/>);
+  await screen.findByText('Игра А · рабочая карточка');
+  // The heading may be committed before the passive effect installs its focus listener.
+  await waitFor(() => expect(listen).toHaveBeenCalledWith('focus', expect.any(Function)));
+}
+
 it('keeps the automatically selected game when access to a second game is granted', async () => {
   let available = directory(game);
   const actor = { id: 'auto-selection', roles: ['checker'] };
   vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/session' ? answer(actor) : answer(available)));
-  render(<StaffApp areas={[area]}/>);
-  await screen.findByText('Игра А · рабочая карточка');
+  await renderReadyCabinet();
   available = directory(game, second);
   fireEvent.focus(window);
   await screen.findByRole('option', { name: 'Игра Б' });
@@ -41,8 +48,7 @@ it('binds every directory refresh to the expected account and invalidates a swit
     return replacement ? answer({ code: 'SESSION_CHANGED' }, 409) : answer(directory(game));
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<StaffApp areas={[area]}/>);
-  await screen.findByText('Игра А · рабочая карточка');
+  await renderReadyCabinet();
   replacement = true;
   fireEvent.focus(window);
   await screen.findByText(/Сеанс изменился/);
