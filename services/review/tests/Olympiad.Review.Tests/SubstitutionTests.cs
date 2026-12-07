@@ -42,11 +42,13 @@ public sealed class SubstitutionTests
             if (prior.Fingerprint != identity.Fingerprint) throw new DomainFailure("IDEMPOTENCY_KEY_REUSED");
             return Task.FromResult<Outcome<T>?>((Outcome<T>)prior.Value);
         }
-        public async Task<Outcome<T>> Run<T>(CommandIdentity? identity, Func<IReviewSession, Outcome<T>> action,
+        public Task<Outcome<T>> Run<T>(CommandIdentity? identity, Func<IReviewSession, Outcome<T>> action,
+            CancellationToken cancellationToken) => RunAsync(identity, s => Task.FromResult(action(s)), cancellationToken);
+        public async Task<Outcome<T>> RunAsync<T>(CommandIdentity? identity, Func<IReviewSession, Task<Outcome<T>>> action,
             CancellationToken cancellationToken)
         {
             if (identity is not null && await Replay<T>(identity, cancellationToken) is { } replay) return replay;
-            var result = action(this);
+            var result = await action(this);
             if (identity is not null)
                 responses[identity.ActorId + "/" + identity.Operation + "/" + identity.Key] = (identity.Fingerprint, result);
             return result;
@@ -56,10 +58,19 @@ public sealed class SubstitutionTests
     {
         private readonly Dictionary<string, CheckSnapshot> values = [];
         public AnswerCheck? Find(string id) => values.TryGetValue(id, out var value) ? AnswerCheck.Restore(value) : null;
+        public AnswerCheck? FindForUpdate(string id) => Find(id);
         public AnswerCheck? FindByReceipt(string receiptId) => values.Values
             .Where(v => v.Receipt.Id == receiptId).Select(AnswerCheck.Restore).FirstOrDefault();
         public IReadOnlyList<AnswerCheck> ForGame(string gameId) => values.Values
             .Where(v => v.Receipt.GameId == gameId).Select(AnswerCheck.Restore).ToArray();
+        public AnswerCheck? NextAvailable(string gameId, DateTimeOffset now, bool appeal) =>
+            ForGame(gameId).FirstOrDefault(check =>
+            {
+                check.Expire(now);
+                return check.Stage == (appeal ? CheckStage.AppealPending : CheckStage.Pending);
+            });
+        public int CountAssigned(string actorId, DateTimeOffset now) => values.Values.Count(snapshot =>
+            snapshot.Assignment is { } assignment && assignment.ActorId == actorId && assignment.ExpiresAt > now);
         public void Save(AnswerCheck check) => values[check.Id] = check.Snapshot();
     }
 }

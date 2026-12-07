@@ -6,10 +6,12 @@ public sealed class CheckAssignments(ITransactions transactions, IClock clock, L
     {
         var replay = await transactions.Replay<CheckView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        var now = await clock.Now(cancellationToken);
-        return await transactions.Run(identity, s =>
+        return await transactions.RunAsync(identity, async s =>
         {
-            var c = s.Check(id); c.Claim(identity.ActorId, Guid.NewGuid().ToString(), now, settings.Duration, false);
+            var c = s.CheckForUpdate(id);
+            var now = await clock.Now(cancellationToken);
+            AssignmentCapacity.Require(s.Checks, identity.ActorId, now);
+            c.Claim(identity.ActorId, Guid.NewGuid().ToString(), now, settings.Duration, false);
             s.Checks.Save(c); return new Outcome<CheckView>(CheckView.From(c));
         }, cancellationToken);
     }
@@ -17,14 +19,13 @@ public sealed class CheckAssignments(ITransactions transactions, IClock clock, L
     {
         var replay = await transactions.Replay<CheckView?>(identity, cancellationToken);
         if (replay is not null) return replay;
-        var now = await clock.Now(cancellationToken);
-        return await transactions.Run<CheckView?>(identity, s =>
+        return await transactions.RunAsync<CheckView?>(identity, async s =>
         {
-            var checks = s.Checks.ForGame(gameId);
-            foreach (var c in checks) if (c.Expire(now)) s.Checks.Save(c);
-            var next = checks.FirstOrDefault(c => c.Stage == CheckStage.Pending);
+            var now = await clock.Now(cancellationToken);
+            if (AssignmentCapacity.IsFull(s.Checks, identity.ActorId, now)) return new(null);
+            var next = s.Checks.NextAvailable(gameId, now, appeal: false);
             if (next is null) return new(null);
-            next.Claim(identity.ActorId, Guid.NewGuid().ToString(), now, settings.Duration, false);
+            next.Claim(identity.ActorId, Guid.NewGuid().ToString(), await clock.Now(cancellationToken), settings.Duration, false);
             s.Checks.Save(next); return new(CheckView.From(next));
         }, cancellationToken);
     }
@@ -33,10 +34,11 @@ public sealed class CheckAssignments(ITransactions transactions, IClock clock, L
     {
         var replay = await transactions.Replay<CheckView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        var now = await clock.Now(cancellationToken);
-        return await transactions.Run(identity, s =>
+        return await transactions.RunAsync(identity, async s =>
         {
-            var c = s.Check(id); c.Renew(identity.ActorId, token, now, settings.Duration);
+            var c = s.CheckForUpdate(id);
+            var now = await clock.Now(cancellationToken);
+            c.Renew(identity.ActorId, token, now, settings.Duration);
             s.Checks.Save(c); return new Outcome<CheckView>(CheckView.From(c));
         }, cancellationToken);
     }
@@ -45,10 +47,11 @@ public sealed class CheckAssignments(ITransactions transactions, IClock clock, L
     {
         var replay = await transactions.Replay<CheckView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        var now = await clock.Now(cancellationToken);
-        return await transactions.Run(identity, s =>
+        return await transactions.RunAsync(identity, async s =>
         {
-            var c = s.Check(id); c.Release(identity.ActorId, token, now, mayReleaseOtherOwner);
+            var c = s.CheckForUpdate(id);
+            var now = await clock.Now(cancellationToken);
+            c.Release(identity.ActorId, token, now, mayReleaseOtherOwner);
             s.Checks.Save(c); return new Outcome<CheckView>(CheckView.From(c));
         }, cancellationToken);
     }

@@ -10,10 +10,10 @@ public sealed class OpenAppeal(ITransactions transactions, CheckQueries checks,
         if (replay is not null) return replay;
         var check = await checks.Get(checkId, cancellationToken);
         var game = await games.Get(check.GameId, cancellationToken);
-        var now = await clock.Now(cancellationToken);
-        return await transactions.Run(identity, s =>
+        return await transactions.RunAsync(identity, async s =>
         {
-            var current = s.Check(checkId);
+            var current = s.CheckForUpdate(checkId);
+            var now = await clock.Now(cancellationToken);
             eligibility.Require(game, current, now);
             if (s.Appeals.Exists(game.Id, current.Receipt.TeamId, current.Receipt.TaskId))
                 throw new DomainFailure("APPEAL_ALREADY_USED");
