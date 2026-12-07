@@ -1,4 +1,4 @@
-import type { Job } from '../queue';
+import { pendingJob, type Job } from '../queue';
 import type { StaffClient } from '../ports';
 import { message } from '../messages';
 import { useQuery } from '../query';
@@ -15,7 +15,7 @@ export function retakeJobs(jobs: Job[], gameId: string, checker?: boolean) {
 }
 
 export function pending(job: Job) {
-  return job.state === 'queued' || job.state === 'accepted';
+  return pendingJob(job);
 }
 
 const states: Record<string, string> = {
@@ -50,7 +50,7 @@ function Conflict({ api, job, online, open }: {
 export function RetakeConflicts({ api, jobs, online, open }: {
   api: StaffClient; jobs: Job[]; online: boolean; open?: (id: string) => void;
 }) {
-  const conflicts = jobs.filter(job => job.state === 'conflict');
+  const conflicts = jobs.filter(job => job.state === 'conflict' && !pending(job));
   if (!conflicts.length) return null;
   return <ul className="records">{conflicts.map(job =>
     <Conflict key={job.key} api={api} job={job} online={online} open={open}/>)}</ul>;

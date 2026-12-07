@@ -20,17 +20,23 @@ const page = (items: object[]) => ({ items, nextOffset: null });
 function context(online = true) {
   let picks = 0;
   let appeal = true;
+  const assigned = new Map<string, Check>();
   const api = {
     read: vi.fn(async (_, path: string) => {
       if (path.startsWith('/review-queues')) return { answers: 3, appeals: 1 };
-      if (path.startsWith('/checks/activity')) return { assignments: [], decisions: [check(7, 'checked')], nextOffset: null };
+      if (path.startsWith('/checks/activity')) return { assignments: [...assigned.values()], decisions: [check(7, 'checked')], nextOffset: null };
       if (path.startsWith('/checks/search')) return page([check(3, 'checked')]);
       if (path.startsWith('/retakes')) return page([{ id: 'request-1', checkId: 'check-3', taskNumber: '3', requiresApproval: true, imageVersion: 2 }]);
       if (path.startsWith('/appeal-quotas')) return { limit: 2, remaining: 1 };
       return check(3, 'checked');
     }),
     command: vi.fn(async spec => {
-      if (spec.path === '/checks/next') return ++picks < 4 ? check(picks) : undefined;
+      if (spec.path === '/checks/next') {
+        if (++picks >= 4) return undefined;
+        const claimed = check(picks);
+        assigned.set(claimed.id, claimed);
+        return claimed;
+      }
       if (spec.path === '/appeals/next' && appeal) {
         appeal = false;
         return { id: 'appeal-1', check: check(3), reason: 'Жюри неверно прочитало ответ' };
@@ -39,8 +45,12 @@ function context(online = true) {
     }),
     artifact: vi.fn(async () => photo),
   };
-  const queue = { enqueue: vi.fn(async (gameId, label, command) => ({ ...command, gameId, label,
-    key: 'job', actorId: 'alice', state: 'queued', createdAt: 0 } as Job)), flush: vi.fn(async () => {}) };
+  const queue = { enqueue: vi.fn(async (gameId, label, command) => {
+    // Model the server's assignment list consistently with successful dispositions.
+    if (command.token) for (const [id, claimed] of assigned)
+      if (claimed.lease?.token === command.token) assigned.delete(id);
+    return { ...command, gameId, label, key: 'job', actorId: 'alice', state: 'queued', createdAt: 0 } as Job;
+  }), flush: vi.fn(async () => {}) };
   const props = { actor: { id: 'alice', roles: ['admin'] }, game: { id: 'g', name: 'Бонусы',
     teams: [{ id: 't', name: 'Вектор' }], tasks: [{ id: 'task', number: '3' }] },
     api, queue, online, jobs: [], setDirty: vi.fn() } as unknown as Workstation;

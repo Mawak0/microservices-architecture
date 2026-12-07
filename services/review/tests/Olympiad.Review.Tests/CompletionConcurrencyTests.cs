@@ -75,14 +75,14 @@ public sealed class CompletionConcurrencyTests
         }, default);
         var games = new Games(profile);
         var completionHandler = new ReviewCompletion(tx, games, new FixedClock(deadline.AddSeconds(1)));
-        var appealClock = new InterleavedClock(deadline.AddSeconds(-1), async ct =>
+        var delayed = new BeforeWriteTransactions(tx, async ct =>
         {
-            // The request has a pre-deadline time, but the completion worker
-            // publishes before the request enters its write transaction.
+            // The appeal starts before the deadline, but publication commits
+            // before the appeal's write transaction obtains its snapshot.
             Assert.True((await completionHandler.Get("game", ct)).Complete);
         });
-        var handler = new OpenAppeal(tx, new CheckQueries(tx, new FixedClock(DomainTests.Now)),
-            games, appealClock, new AppealEligibility());
+        var handler = new OpenAppeal(delayed, new CheckQueries(tx, new FixedClock(DomainTests.Now)),
+            games, new FixedClock(deadline.AddSeconds(-1)), new AppealEligibility());
         var open = new CommandIdentity("observer", "open-appeal", "a", "fingerprint");
 
         var rejected = await Assert.ThrowsAsync<DomainFailure>(() =>
@@ -109,6 +109,17 @@ public sealed class CompletionConcurrencyTests
     { public Task<DateTimeOffset> Now(CancellationToken ct) => Task.FromResult(value); }
     private sealed class Games(GameProfile value) : IGameProfiles
     { public Task<GameProfile> Get(string id, CancellationToken ct) => Task.FromResult(value); }
+    private sealed class BeforeWriteTransactions(ITransactions inner, Func<CancellationToken, Task> interleave) : ITransactions
+    {
+        public Task<Outcome<T>?> Replay<T>(CommandIdentity id, CancellationToken ct) => inner.Replay<T>(id, ct);
+        public Task<Outcome<T>> Run<T>(CommandIdentity? id, Func<IReviewSession, Outcome<T>> action, CancellationToken ct) =>
+            RunAsync(id, s => Task.FromResult(action(s)), ct);
+        public async Task<Outcome<T>> RunAsync<T>(CommandIdentity? id, Func<IReviewSession, Task<Outcome<T>>> action, CancellationToken ct)
+        {
+            if (id is not null) await interleave(ct);
+            return await inner.RunAsync(id, action, ct);
+        }
+    }
     private sealed class InterleavedClock(DateTimeOffset value, Func<CancellationToken, Task> interleave) : IClock
     {
         public async Task<DateTimeOffset> Now(CancellationToken ct)

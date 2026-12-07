@@ -73,7 +73,6 @@ public sealed class RetakeUpload(IIntakeUnitOfWork store, RetakeAdmission admiss
         var current = await admission.AuthorizeAsync(receipt, selection, ct);
         RetakeAdmission.RequireVersion(original.Ticket.ImageVersion, current.Ticket.ImageVersion);
         var ticket = current.Ticket;
-        var now = current.CheckedAt;
 
         return await store.ExecuteAsync(async (s, token) =>
         {
@@ -82,6 +81,9 @@ public sealed class RetakeUpload(IIntakeUnitOfWork store, RetakeAdmission admiss
             RetakeAdmission.RequireVersion(ticket.ImageVersion, await s.Images.LatestAsync(receipt.Id, token));
             if (!await s.Images.DecideRetakeAsync(ticket.Id, receipt.Id, ticket.ImageVersion, false, token))
                 throw new IntakeException(IntakeError.RetakeConflict, "This retake was cancelled.");
+            // Re-evaluate time after the decision is locked. Throwing here rolls back
+            // that decision, so a later approved upload can still succeed.
+            var now = await admission.RequireCurrentWindowAsync(current, token);
             var result = Reply(receipt, command.RetakeId, ticket.ImageVersion + 1);
             await s.Images.AddAsync(result, actorId, now, command.Image, command.MediaType, token);
             await s.Operations.SaveAsync(operation, new(receipt.Id, ImageVersion: result.ImageVersion), token);

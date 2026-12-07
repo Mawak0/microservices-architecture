@@ -36,7 +36,13 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   currentWork.current = work;
 
   const activityPath = filterUrl('/checks/activity', { gameId: game.id, offset: recentOffset, limit: 12 });
-  const activity = useQuery(signal => api.read<Activity>('review', activityPath, signal), [api, activityPath, online, jobs]);
+  const activity = useQuery(async signal => {
+    // Only a request started with this exact card on screen can invalidate it.
+    // A response started before a successful claim must not clear the new card.
+    const requestedFor = currentWork.current;
+    const data = await api.read<Activity>('review', activityPath, signal);
+    return { data, requestedFor };
+  }, [api, activityPath, online, jobs], 10_000);
   const counts = useQuery(signal => api.read<Counts>('review', filterUrl('/review-queues', { gameId: game.id }), signal),
     [api, game.id, online, jobs], 10_000);
   const checkerRetakes = retakeJobs(jobs, game.id, true);
@@ -96,6 +102,17 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
     setStatus('Назначение изменилось. Получите актуальную карточку.');
     counts.reload(); activity.reload(); assignments.reload();
   }
+
+  // A focus refresh or poll can discover a completed or revoked assignment
+  // even when another tab already removed every trace of its outbox command.
+  useEffect(() => {
+    const snapshot = activity.data;
+    const expected = snapshot?.requestedFor;
+    if (!expected || !sameAssignment(currentWork.current, expected) || !online || busy || action.current) return;
+    const current = availableAssignments(snapshot!.data, latestJobs.current, expected.lane, serverNow())
+      .find(item => sameAssignment(expected, item));
+    if (!current) clearAssignment(expected);
+  }, [activity.data, online, busy]);
 
   // A completed job can be visible without its preceding pending snapshot.
   // Its token has already been erased: verify the actual lease with the
@@ -184,7 +201,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   const result = transition && jobs.find(job => job.key === transition.key);
   useEffect(() => {
     if (busy) return;
-    const failures = checkerRetakes.filter(job => job.state === 'conflict' && !handledRetakeConflicts.current.has(job.key));
+    const failures = checkerRetakes.filter(job => job.state === 'conflict' && !pending(job) && !handledRetakeConflicts.current.has(job.key));
     if (!failures.length) return;
     failures.forEach(job => handledRetakeConflicts.current.add(job.key));
     activity.reload();
@@ -366,7 +383,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
     </section>}
     <section className="panel">
       <h2>Мои последние решения</h2>
-      <ul className="records">{activity.data?.decisions.map(item => <li key={item.id}>
+      <ul className="records">{activity.data?.data.decisions.map(item => <li key={item.id}>
         <span>Задача {item.taskNumber} · {verdictText(item.verdict)}</span>
         {item.verdict && item.status === 'checked' && <button className="quiet" disabled={busy} onClick={() => void run(async () => {
           await stage('Исправление вердикта · задача ' + item.taskNumber, { service: 'review',
@@ -374,7 +391,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
         })}>Изменить на «{verdictText(opposite(item.verdict))}»</button>}
       </li>)}</ul>
       {recentOffset > 0 && <button className="quiet" onClick={() => setRecentOffset(recentOffset - 12)}>Назад</button>}
-      {activity.data?.nextOffset != null && <button className="quiet" onClick={() => setRecentOffset(activity.data!.nextOffset!)}>Дальше</button>}
+      {activity.data?.data.nextOffset != null && <button className="quiet" onClick={() => setRecentOffset(activity.data!.data.nextOffset!)}>Дальше</button>}
     </section>
   </div>;
 }

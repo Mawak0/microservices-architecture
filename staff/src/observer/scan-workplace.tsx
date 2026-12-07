@@ -129,6 +129,12 @@ export function ScanWorkplace(ctx: Workstation) {
     locked.current = true;
     setBusy(true);
     try {
+      // A persisted draft belongs to the captured account, not to whichever
+      // account happens to be logged in now. Without confirmation keep the photo.
+      if (!unsaved && ctx.verifyIdentity && !await ctx.verifyIdentity()) {
+        if (active.current) setProblem('Не удалось подтвердить учётную запись. Снимок не удалён.');
+        return;
+      }
       const deleted = await capture.discard(draft.key);
       if (active.current) {
         if (deleted) pickRetake(draft.retake);

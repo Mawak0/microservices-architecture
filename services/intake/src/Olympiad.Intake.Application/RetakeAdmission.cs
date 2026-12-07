@@ -3,7 +3,7 @@ using Olympiad.Intake.Domain;
 namespace Olympiad.Intake.Application;
 
 public sealed record RetakeSelection(string ReceiptId, string CheckId, string RetakeId);
-public sealed record AuthorizedRetake(RetakeAuthorization Ticket, DateTimeOffset CheckedAt);
+public sealed record AuthorizedRetake(RetakeAuthorization Ticket, DateTimeOffset CheckedAt, DateTimeOffset SubmissionDeadline);
 
 /// <summary>Revalidates the same original blank and the currently open request for both preview and upload.</summary>
 public sealed class RetakeAdmission(IIntakeUnitOfWork store, IBlankRegistry registry,
@@ -48,7 +48,15 @@ public sealed class RetakeAdmission(IIntakeUnitOfWork store, IBlankRegistry regi
             throw new IntakeException(IntakeError.RetakeConflict, "Review is finalized or the game changed.");
         if (!ticket.Approved && (ticket.RequiresApproval || now >= game.SubmissionDeadline))
             throw new IntakeException(IntakeError.RetakeApprovalRequired, "An administrator must approve this retake.");
-        return new(ticket, now);
+        return new(ticket, now, game.SubmissionDeadline);
+    }
+
+    internal async Task<DateTimeOffset> RequireCurrentWindowAsync(AuthorizedRetake authorized, CancellationToken ct)
+    {
+        var now = await clock.NowAsync(ct);
+        if (!authorized.Ticket.Approved && (authorized.Ticket.RequiresApproval || now >= authorized.SubmissionDeadline))
+            throw new IntakeException(IntakeError.RetakeApprovalRequired, "An administrator must approve this retake.");
+        return now;
     }
 
     internal async Task RequireCurrentVersionAsync(string receiptId, int expected, CancellationToken ct)

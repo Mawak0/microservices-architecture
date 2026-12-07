@@ -17,6 +17,7 @@ export interface Workstation {
   online: boolean;
   setDirty(value: boolean): void;
   setCaptureUnsafe?(value: boolean): void;
+  verifyIdentity?(): Promise<boolean>;
 }
 
 export interface Area {
@@ -258,7 +259,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
         {sessionExpired && !captureUnsafe ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
           : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
               game={game} games={games} api={gameApi} queue={queue} drafts={store} jobs={gameJobs}
-              online={online && !sessionExpired && !revoked} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe}/>
+              online={online && !sessionExpired && !revoked} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe} verifyIdentity={verifyIdentity}/>
             : active ? <section className="panel stack">
                 <h1>{active.title}</h1>
                 <p>{games.length > 0 ? 'Выберите игру в верхней панели.' : 'Нет доступных игр.'}</p>

@@ -25,12 +25,12 @@ public sealed class RetakeActions(ITransactions transactions, IGameProfiles game
         if (replay is not null) return replay;
         var gameId = (await transactions.Run<string>(null, s => new(s.Check(checkId).Receipt.GameId), ct)).Value;
         var game = await games.Get(gameId, ct);
-        var now = await clock.Now(ct);
-        return await transactions.Run(identity, s =>
+        return await transactions.RunAsync(identity, async s =>
         {
             RequireMutable(s, gameId);
             if (game.Finalized) throw new DomainFailure("REVIEW_FINALIZED");
-            var check = s.Check(checkId);
+            var check = s.CheckForUpdate(checkId);
+            var now = await clock.Now(ct);
             check.RequestRetake(Guid.NewGuid().ToString(), identity.ActorId, token, now, game,
                 admin, expectedRevision, expectedImageVersion);
             s.Checks.Save(check);
