@@ -15,12 +15,9 @@ function requireGame(){if(!current)throw Error('Создайте игру');}
 let pageGame;
 let cursors = ['0'];
 let nextCursor = null;
-function renderQueueCounts(items, paged) {
-  const suffix = paged ? ' на странице' : '';
-  const answers = items.filter(c => c.status === 'pending').length;
-  const appeals = items.filter(c => c.status === 'appeal-pending').length;
-  $('#next').textContent = `Взять следующий ответ (${answers}${suffix})`;
-  $('#next-appeal').textContent = `Взять апелляцию (${appeals}${suffix})`;
+function renderQueueCounts({ answers, appeals }) {
+  $('#next').textContent = `Взять следующий ответ (${answers})`;
+  $('#next-appeal').textContent = `Взять апелляцию (${appeals})`;
 }
 $('#checks-back').onclick = () => {
   if (cursors.length < 2) return;
@@ -107,7 +104,10 @@ async function refresh(){if(refreshing)return;refreshing=true;try{
   }
   const cursor = cursors.at(-1);
   const query = new URLSearchParams({ gameId, cursor });
-  const page = await api('review', '/checks?' + query, 'GET', undefined, 'admin');
+  const [page, counts] = await Promise.all([
+    api('review', '/checks?' + query, 'GET', undefined, 'admin'),
+    api('review', '/review-queues?' + new URLSearchParams({ gameId }), 'GET', undefined, 'admin')
+  ]);
   if (gameId !== current?.id || cursor !== cursors.at(-1)) return;
   checks = page.items;
   nextCursor = page.nextCursor;
@@ -116,7 +116,7 @@ async function refresh(){if(refreshing)return;refreshing=true;try{
   $('#checks-back').disabled = cursors.length === 1;
   $('#checks-forward').disabled = !nextCursor;
   $('#checks-page').textContent = `Страница ${cursors.length}`;
-  renderQueueCounts(checks, paged);
+  renderQueueCounts(counts);
   $('#checks').innerHTML=checks.length?checks.map(c=>`<div class="check-row ${c.status.startsWith('appeal')?'appeal':c.revision>1?'changed':''}"><div class="row"><strong>Задача №${esc(c.taskNumber)}</strong><span class="badge">${statusNames[c.status]}</span></div><div class="verdict">${verdictName(c.verdict)}</div><small>${c.originalVerdict?`Исходный: ${verdictName(c.originalVerdict)} · `:''}Изменений: ${c.revision}</small><details><summary>История решения</summary><pre>${esc(JSON.stringify(c.history,null,2))}</pre></details></div>`).join(''):'Нет принятых ответов.';
   const chosen=$('#appeal-check').value;$('#appeal-check').innerHTML=checks.filter(c=>c.verdict).map(c=>`<option value="${c.id}">Задача №${c.taskNumber} · ${verdictName(c.verdict)}</option>`).join('');if(checks.some(c=>c.id===chosen))$('#appeal-check').value=chosen;
   const q=await api('review','/appeal-quotas/'+current.id,'GET',undefined,'admin');$('#quota').textContent=`Апелляции: ${q.remaining} из ${q.limit} доступно`;

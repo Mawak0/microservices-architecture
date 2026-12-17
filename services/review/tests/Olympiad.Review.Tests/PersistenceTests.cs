@@ -14,6 +14,27 @@ public sealed class PersistenceTests : IDisposable
     }
     private static CommandIdentity Identity(string key = "key", string actor = "actor") => new(actor, "verdict", key, "hash");
     [Fact]
+    public async Task ActivityRestoresOnlyActorsLiveAppealWithReason()
+    {
+        var database = Database();
+        var tx = new NpgsqlTransactions(database);
+        var check = DomainTests.Checked();
+        check.OpenAppeal();
+        check.Claim("appeal-reviewer", "appeal-lease", DomainTests.Now, TimeSpan.FromMinutes(5), true);
+        var appeal = Appeal.Open("appeal-id", check, "original reason");
+        await tx.Run<int>(null, s => { s.Checks.Save(check); s.Appeals.Save(appeal); return new(0); }, default);
+        var search = new ReviewSearch(check.Receipt.GameId, null, null, null, null, null, 0, 12);
+        var reader = new ReviewWorklistReader(database);
+        var own = await reader.Activity(search, "appeal-reviewer", DomainTests.Now, default);
+        var item = Assert.Single(own.ActiveAppeals!);
+        Assert.Equal("appeal-id", item.Id);
+        Assert.Equal("original reason", item.Reason);
+        Assert.Equal("appeal-lease", item.Check.Lease!.Token);
+        Assert.Empty((await reader.Activity(search, "another-user", DomainTests.Now, default)).ActiveAppeals!);
+        Assert.Empty((await reader.Activity(search, "appeal-reviewer", DomainTests.Now.AddMinutes(6), default)).ActiveAppeals!);
+    }
+
+    [Fact]
     public async Task ConcurrentCompletionPollingDoesNotRewriteUnchangedState()
     {
         var database = Database(); var tx = new NpgsqlTransactions(database);
