@@ -64,6 +64,23 @@ describe('ТЗ: проверка и апелляции', { concurrency: false },
     const list = expectStatus(await api('GET', `/checks?gameId=${s.game.id}`, { role: 'checker' }), 200);
     assert.equal(list.items.length, 1); assert.equal(a.imageRef, s.receipts[0].imageRef);
   });
+  it('GET /checks возвращает страницы в порядке поступления и проверяет границы', async () => {
+    const s = await setup();
+    const ids = [];
+    for (let i = 0; i < 3; i++) ids.push(expectStatus(await ingest(s, i), 201).id);
+    const list = query => api('GET', `/checks?gameId=${s.game.id}&${query}`, { role: 'checker' });
+    const first = expectStatus(await list('limit=2'), 200);
+    assert.deepEqual(first.items.map(c => c.id), ids.slice(0, 2));
+    assert.match(first.nextCursor, /^[0-9]+$/);
+    const last = expectStatus(await list(`limit=1&cursor=${first.nextCursor}`), 200);
+    assert.deepEqual(last.items.map(c => c.id), ids.slice(2));
+    assert.equal(last.nextCursor, null);
+    assert.equal(expectStatus(await list('limit=100'), 200).items.length, 3);
+    for (const query of ['limit=0', 'limit=101', 'limit=1&limit=2', 'cursor=-1', 'cursor=abc',
+                         'cursor=', 'cursor=9223372036854775808', 'cursor=1&cursor=2']) {
+      expectError(await list(query), 422, 'VALIDATION_ERROR');
+    }
+  });
   it('R02 следующая работа назначается одним запросом', async () => {
     const s = await setup(), c = expectStatus(await ingest(s), 201);
     const next = expectStatus(await api('POST', '/checks/next', { role: 'checker', body: { gameId: s.game.id } }), 200);

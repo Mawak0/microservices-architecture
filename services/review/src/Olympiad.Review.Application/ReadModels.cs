@@ -7,6 +7,14 @@ public sealed record CheckView(string Id, string ReceiptId, string BlankId, stri
     string ReferenceAnswer, string Status, string? AssignedTo, LeaseView? Lease,
     string? OriginalVerdict, string? Verdict, int Revision, IReadOnlyList<HistoryView> History)
 {
+    public static CheckView AsOf(CheckSnapshot snapshot, DateTimeOffset now)
+    {
+        // Project a detached copy so a lease is hidden even before the next expiry batch.
+        var copy = AnswerCheck.Restore(snapshot);
+        copy.Expire(now);
+        return From(copy);
+    }
+
     public static CheckView From(AnswerCheck c) => new(c.Id, c.Receipt.Id, c.Receipt.BlankId,
         c.Receipt.GameId, c.Receipt.AdmissionVersion, c.Receipt.TeamId, c.Receipt.ImageRef,
         c.Receipt.TaskId, c.Receipt.TaskNumber, c.ReferenceAnswer, c.Stage switch

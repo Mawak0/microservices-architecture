@@ -57,9 +57,7 @@ public sealed class ReviewWorklistReader(PostgresDatabase database) : IReviewWor
 
     private static CheckSummary Summary(CheckSnapshot snapshot, DateTimeOffset now)
     {
-        var check = AnswerCheck.Restore(snapshot);
-        check.Expire(now);
-        var view = CheckView.From(check);
+        var view = CheckView.AsOf(snapshot, now);
         return new(view.Id, view.ReceiptId, view.GameId, view.TeamId, view.TaskId, view.TaskNumber,
             view.Status, view.Verdict, view.Revision);
     }
