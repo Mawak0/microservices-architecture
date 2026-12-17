@@ -6,6 +6,8 @@
 - Для `ReceiptAccepted` адаптер вызывает `POST /integrations/receipts` в Review с `Idempotency-Key`, равным `eventId`. Для `IntakeClosed` он вызывает `POST /integrations/intake-closures`. Удаление отклонённого снимка (`UploadAbandoned`) выполняется в S3.
 - Review сверяет ответ через `GET /receipts/{receiptId}` в Intake, получает эталон через `GET /tasks/{taskId}` и сохраняет задание вместе с записью inbox. После фиксации он возвращает идентификатор проверки и заголовки `Operation-Id`, `Process-Version`, `Checkpoint: ReviewRegistered`. Intake проверяет подтверждение и завершает операцию. [Подробности о повторах](durable-workflows.md).
 
+При пересъёмке тот же адаптер доставляет `RetakeImageStored` в `POST /integrations/retake-images`. Intake проверяет идентификаторы запроса и ответа и версию фотографии, затем фиксирует `RetakeRegistered`. Новая версия относится к существующему делу.
+
 ## Настройка обычного запуска
 
 Задайте переменные окружения **отдельно для каждого процесса**. В примере имена `intake`, `review` и `materials` разрешаются во внутренней сети. Подставьте адреса, доступные из соответствующего сервиса. Указывайте базовые URL без пути операции.
