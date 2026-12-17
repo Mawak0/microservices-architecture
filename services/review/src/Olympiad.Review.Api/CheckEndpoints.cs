@@ -1,3 +1,4 @@
+using System.Globalization;
 using Olympiad.Review.Application;
 using Olympiad.Review.Domain;
 namespace Olympiad.Review.Api;
@@ -21,9 +22,23 @@ internal static class CheckEndpoints
             }
             return Transport.Reply(committed);
         }).WithMetadata(new Roles("integration"));
-        app.MapGet("/checks", async (HttpContext c, CheckQueries queries) =>
-            Results.Json(new { items = await queries.List(Transport.GameQuery(c), c.RequestAborted) }))
-            .WithMetadata(new Roles("checker"));
+        app.MapGet("/checks", async (HttpContext c, ICheckPageReader reader, IClock clock) =>
+        {
+            var gameId = Transport.GameQuery(c);
+            var query = c.Request.Query;
+            var limit = CheckPage.DefaultLimit;
+            long cursor = 0;
+            if (query.TryGetValue("limit", out var size) &&
+                (!int.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out limit) ||
+                 limit is < 1 or > CheckPage.MaxLimit))
+                throw new DomainFailure("VALIDATION_ERROR", FailureKind.Validation);
+            if (query.TryGetValue("cursor", out var after) &&
+                !long.TryParse(after, NumberStyles.None, CultureInfo.InvariantCulture, out cursor))
+                throw new DomainFailure("VALIDATION_ERROR", FailureKind.Validation);
+
+            var now = await clock.Now(c.RequestAborted);
+            return Results.Json(await reader.Read(gameId, cursor, limit, now, c.RequestAborted));
+        }).WithMetadata(new Roles("checker"));
         app.MapGet("/checks/{id}", async (string id, HttpContext c, CheckQueries queries) =>
             Results.Json(await queries.Get(id, c.RequestAborted))).WithMetadata(new Roles("checker", "integration"));
         app.MapPost("/checks/next", async (HttpContext c, CheckAssignments handler) =>
