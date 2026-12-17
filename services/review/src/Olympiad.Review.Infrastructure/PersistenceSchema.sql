@@ -3,6 +3,7 @@ id TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE, game_id TEXT NOT NULL,
 snapshot TEXT NOT NULL, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX IF NOT EXISTS checks_game ON checks(game_id);
+CREATE INDEX IF NOT EXISTS checks_game_arrival ON checks(game_id,arrival_order);
 CREATE TABLE IF NOT EXISTS appeals (
 id TEXT PRIMARY KEY, check_id TEXT NOT NULL REFERENCES checks(id),
 game_id TEXT NOT NULL, team_id TEXT NOT NULL, task_id TEXT NOT NULL, snapshot TEXT NOT NULL, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY,
@@ -42,6 +43,8 @@ WHERE queue_stage IS NULL;
 ALTER TABLE checks ALTER COLUMN queue_stage SET NOT NULL;
 CREATE INDEX IF NOT EXISTS checks_queue ON checks(game_id,queue_stage,arrival_order);
 CREATE INDEX IF NOT EXISTS checks_assigned_actor ON checks(assigned_actor,assignment_until);
+CREATE INDEX IF NOT EXISTS checks_due_assignments ON checks(assignment_until,arrival_order)
+    WHERE assignment_until IS NOT NULL;
 CREATE INDEX IF NOT EXISTS checks_recent_actor ON checks(game_id,last_verdict_actor,last_verdict_at DESC);
 CREATE INDEX IF NOT EXISTS checks_team_task ON checks(game_id,subject_team,subject_task);
 CREATE INDEX IF NOT EXISTS appeals_check ON appeals(check_id);
