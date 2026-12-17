@@ -3,6 +3,19 @@ id TEXT PRIMARY KEY, receipt_id TEXT NOT NULL UNIQUE, game_id TEXT NOT NULL,
 snapshot TEXT NOT NULL, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY
 );
 CREATE INDEX IF NOT EXISTS checks_game ON checks(game_id);
+CREATE INDEX IF NOT EXISTS checks_game_arrival ON checks(game_id,arrival_order);
+DO $migration$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='checks'::regclass
+                   AND attname='assignment_until' AND NOT attisdropped) THEN
+        ALTER TABLE checks ADD COLUMN assignment_until TIMESTAMPTZ;
+        UPDATE checks SET assignment_until=(snapshot::jsonb #>> '{assignment,expiresAt}')::TIMESTAMPTZ
+        WHERE snapshot::jsonb #>> '{assignment,expiresAt}' IS NOT NULL;
+    END IF;
+END
+$migration$;
+CREATE INDEX IF NOT EXISTS checks_due_assignments ON checks(assignment_until,arrival_order)
+    WHERE assignment_until IS NOT NULL;
 CREATE TABLE IF NOT EXISTS appeals (
 id TEXT PRIMARY KEY, check_id TEXT NOT NULL REFERENCES checks(id),
 game_id TEXT NOT NULL, team_id TEXT NOT NULL, task_id TEXT NOT NULL, snapshot TEXT NOT NULL, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY,
