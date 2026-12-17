@@ -14,12 +14,25 @@ function notify(text,error=false){$('#notice').hidden=false;$('#notice').classNa
 async function request(path,method='GET',body,role,token){const r=await fetch(path,{method,headers:{'content-type':'application/json','x-demo-role':role||$('#role').value,...(token?{'Assignment-Token':token}:{})},body:body===undefined?undefined:JSON.stringify(body)});const text=await r.text();let value;try{value=text?JSON.parse(text):null;}catch{value=text;}if(!r.ok){const e=Error(value?.code||value?.message||String(value));e.detail=value;e.status=r.status;throw e;}return value;}
 const api=(s,p,m='GET',b,r,t)=>request('/api/'+s+p,m,b,r,t);
 function requireGame(){if(!current)throw Error('Создайте игру');}
-function renderQueueCounts(items){
- const answers=items?items.filter(c=>c.status==='pending').length:'—';
- const appeals=items?items.filter(c=>c.status==='appeal-pending').length:'—';
- $('#next').textContent=`Взять следующий ответ (${answers})`;
- $('#next-appeal').textContent=`Взять апелляцию (${appeals})`;
+let pageGame;
+let cursors = ['0'];
+let nextCursor = null;
+function renderQueueCounts({ answers, appeals }) {
+  $('#next').textContent = `Взять следующий ответ (${answers})`;
+  $('#next-appeal').textContent = `Взять апелляцию (${appeals})`;
 }
+$('#checks-back').onclick = () => {
+  if (cursors.length < 2) return;
+  cursors.pop();
+  nextCursor = null;
+  refresh();
+};
+$('#checks-forward').onclick = () => {
+  if (!nextCursor) return;
+  cursors.push(nextCursor);
+  nextCursor = null;
+  refresh();
+};
 function action(selector,fn){$(selector).onclick=async()=>{const btn=$(selector);btn.disabled=true;try{requireGame();await fn();await refresh();}catch(e){notify(`HTTP ${e.status||''} · ${e.message}`,true);console.error(e);}finally{btn.disabled=false;}};}
 function showTab(name){all('[data-page]').forEach(e=>e.hidden=e.dataset.page!==name);all('[data-tab]').forEach(e=>e.classList.toggle('active',e.dataset.tab===name));}
 all('[data-tab]').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
@@ -94,8 +107,30 @@ async function refresh(){if(refreshing)return;refreshing=true;try{
  state=await request('/demo/state');if(!current){current=state.games.find(g=>g.id===localStorage.getItem('olympiad-demo-game'))||state.games[0];}else current=state.games.find(g=>g.id===current.id)||current;
  $('#health').innerHTML=state.health.map(h=>`<div><i class="dot ${h.healthy?'':'off'}"></i>${h.service} · :${h.port}</div>`).join('');renderGame();
  if(current){
-  checks=(await api('review','/checks?gameId='+current.id,'GET',undefined,'admin')).items;
-  renderQueueCounts(checks);
+  const gameId = current.id;
+  if (pageGame !== gameId) {
+    pageGame = gameId;
+    cursors = ['0'];
+    nextCursor = null;
+    $('#check-pages').hidden = true;
+    $('#appeal-check').replaceChildren();
+    $('#checks').replaceChildren();
+  }
+  const cursor = cursors.at(-1);
+  const query = new URLSearchParams({ gameId, cursor });
+  const [page, counts] = await Promise.all([
+    api('review', '/checks?' + query, 'GET', undefined, 'admin'),
+    api('review', '/review-queues?' + new URLSearchParams({ gameId }), 'GET', undefined, 'admin')
+  ]);
+  if (gameId !== current?.id || cursor !== cursors.at(-1)) return;
+  checks = page.items;
+  nextCursor = page.nextCursor;
+  const paged = cursors.length > 1 || !!nextCursor;
+  $('#check-pages').hidden = !paged;
+  $('#checks-back').disabled = cursors.length === 1;
+  $('#checks-forward').disabled = !nextCursor;
+  $('#checks-page').textContent = `Страница ${cursors.length}`;
+  renderQueueCounts(counts);
   $('#checks').innerHTML=checks.length?checks.map(c=>`<div class="check-row ${c.status.startsWith('appeal')?'appeal':c.revision>1?'changed':''}"><div class="row"><strong>Задача №${esc(c.taskNumber)}</strong><span class="badge">${statusNames[c.status]}</span></div><div class="verdict">${verdictName(c.verdict)}</div><small>${c.originalVerdict?`Исходный: ${verdictName(c.originalVerdict)} · `:''}Изменений: ${c.revision}</small><details><summary>История решения</summary><pre>${esc(JSON.stringify(c.history,null,2))}</pre></details></div>`).join(''):'Нет принятых ответов.';
   const chosen=$('#appeal-check').value;$('#appeal-check').innerHTML=checks.filter(c=>c.verdict).map(c=>`<option value="${c.id}">Задача №${c.taskNumber} · ${verdictName(c.verdict)}</option>`).join('');if(checks.some(c=>c.id===chosen))$('#appeal-check').value=chosen;
   const q=await api('review','/appeal-quotas/'+current.id,'GET',undefined,'admin');$('#quota').textContent=`Апелляции: ${q.remaining} из ${q.limit} доступно`;

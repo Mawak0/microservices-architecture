@@ -284,7 +284,8 @@
     "/checks": {
       "get": {
         "operationId": "listChecks",
-        "summary": "Список дел игры",
+        "summary": "Страница дел игры в порядке поступления",
+        "description": "Для следующей страницы передайте nextCursor в cursor с тем же gameId. На последней странице nextCursor равен null. Неверные параметры возвращают 422 VALIDATION_ERROR.",
         "x-roles": [
           "admin",
           "checker"
@@ -297,24 +298,41 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 30 }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "description": "Строка с неотрицательным целым числом в пределах Int64. Для первой страницы опустите параметр.",
+            "schema": { "type": "string", "pattern": "^[0-9]+$" }
           }
         ],
         "responses": {
           "200": {
-            "description": "Дела игры",
+            "description": "Дела игры и курсор продолжения",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "required": [
-                    "items"
+                    "items",
+                    "nextCursor"
                   ],
                   "properties": {
                     "items": {
                       "type": "array",
+                      "maxItems": 100,
                       "items": {
                         "$ref": "#/components/schemas/Check"
                       }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"],
+                      "pattern": "^[0-9]+$"
                     }
                   }
                 }
