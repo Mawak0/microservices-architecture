@@ -43,7 +43,13 @@ dotnet run --project src/Olympiad.Intake.Api
 Для управляемых часов стенда задайте ASPNETCORE_ENVIRONMENT=ContractTests
 и Dependencies__ClockBaseUrl; в другом окружении эта настройка запрещена.
 
+## Квитанция загрузки
+
+При включённых долговечных операциях `POST /receipts` сохраняет снимок вместе с заданием в PostgreSQL и возвращает `202` до распознавания QR и запросов допуска. `Operation-Id` идентифицирует сохранённую загрузку, а `Operation-Location` указывает на `GET /operations/{id}`. Повтор с тем же ключом и снимком сохраняет этот ID. После фоновой проверки повтор может вернуть уже сохранённый результат. Номер принятого ответа доступен в `resourceId`, а окончательный отказ — в `lastError`. Только подтверждённый приём создаёт `ReceiptAccepted`.
+
 ## Конфигурация
+
+[Как подключить доставку в Review и проверить появление задания](../../docs/architecture/intake-review-routing.md)
 
 | Параметр | Назначение |
 |---|---|
@@ -52,8 +58,9 @@ dotnet run --project src/Olympiad.Intake.Api
 | Dependencies__GamesBaseUrl | GET /games/{id} |
 | Dependencies__TeamsBaseUrl | GET /teams/{id} |
 | Dependencies__MaterialsBaseUrl | POST /blank-verifications |
-| Dependencies__ImagesBaseUrl | Идемпотентное защищённое POST /images |
-| Dependencies__EventsBaseUrl | HTTP-приёмник /events |
+| Dependencies__ReviewBaseUrl | Базовый URL Review для прямой доставки из outbox при S3 и включённых операциях |
+| Dependencies__ImagesBaseUrl | HTTP-хранилище для окружений ContractTests и Testing |
+| Dependencies__EventsBaseUrl | Приёмник /events в тестовом режиме или при отключённых долговременных операциях |
 | Dependencies__AccessToken | Необязательный Bearer для доверенных интеграций |
 | Dependencies__ClockBaseUrl | GET /clock, исключительно ContractTests |
 | Storage__ConnectionString | Host=localhost;Port=55432;Database=intake;Username=intake;Password=... |
@@ -87,3 +94,5 @@ dotnet run --project src/Olympiad.Intake.Api
 подключить отдельные экземпляры сервисов вместо заглушек.
 
 Фотографии и PDF хранятся в закрытом S3. Настройки S3, проверка файлов и резервное копирование: [deploy/README.md](../../deploy/README.md).
+
+Изменяющие запросы сохраняются до выполнения и повторяются после временного сбоя. `Operation-Id`, `Operation-Status`, `Operation-Location` связывают HTTP-ответ со статусом `GET /operations/{id}`. Ответ `202` означает долговременное принятие в обработку; окончание контролируется статусом операции. Подробности: [саги и контрольные точки](../../docs/architecture/durable-workflows.md).
