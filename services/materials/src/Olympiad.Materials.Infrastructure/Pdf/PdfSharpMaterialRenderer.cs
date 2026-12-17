@@ -18,13 +18,13 @@ public sealed class PdfSharpMaterialRenderer : IPdfRenderer
         foreach (var blank in snapshot.Blanks)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using var sheet = new Sheet(document);
+            using var sheet = new Sheet(document, allowPageBreaks: false);
             foreach (var block in snapshot.Template.AnswerSheet) DrawBlock(sheet, block, snapshot, blank, null);
         }
         foreach (var task in snapshot.Tasks)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using var sheet = new Sheet(document);
+            using var sheet = new Sheet(document, allowPageBreaks: true);
             foreach (var block in snapshot.Template.TaskSheet) DrawBlock(sheet, block, snapshot, null, task);
         }
         using var stream = new MemoryStream(); document.Save(stream, false);
@@ -59,19 +59,30 @@ public sealed class PdfSharpMaterialRenderer : IPdfRenderer
     private sealed class Sheet : IDisposable
     {
         private readonly PdfDocument document;
+        private readonly bool allowPageBreaks;
         private XGraphics graphics = null!;
         private double y;
         private const double Margin = 42;
         private const double Width = 511;
         private const double Bottom = 800;
-        public Sheet(PdfDocument document) { this.document = document; NewPage(); }
+        public Sheet(PdfDocument document, bool allowPageBreaks)
+        {
+            this.document = document; this.allowPageBreaks = allowPageBreaks; NewPage();
+        }
         private void NewPage()
         {
             graphics?.Dispose();
             var page = document.AddPage(); page.Size = PdfSharp.PageSize.A4;
             graphics = XGraphics.FromPdfPage(page); y = Margin;
         }
-        private void Reserve(double height) { if (y + height > Bottom) NewPage(); }
+        private void Reserve(double height)
+        {
+            if (y + height <= Bottom) return;
+            // One answer blank must be photographed together with its QR. Refuse an
+            // oversized layout instead of emitting an unusable multi-page blank.
+            if (!allowPageBreaks) throw new AnswerSheetOverflowException();
+            NewPage();
+        }
         public void Text(string value, double fontSize = 14)
         {
             if (string.IsNullOrEmpty(value)) return;

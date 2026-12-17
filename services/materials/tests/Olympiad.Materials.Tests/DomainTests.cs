@@ -44,9 +44,14 @@ public sealed class DomainTests
         var now = DateTimeOffset.UtcNow; var job = new PrintJob("job", "game", "team", Sample.Snapshot());
         Assert.True(job.TryStart("first", now, TimeSpan.FromSeconds(1)));
         Assert.False(job.TryStart("second", now, TimeSpan.FromSeconds(1)));
+        Assert.Equal("PRINT_ASSIGNMENT_STALE", Assert.Throws<DomainException>(() =>
+            job.Fail("first", now.AddSeconds(1), new("PDF_RENDER_FAILED", "late failure"))).Code);
+        Assert.Equal("PRINT_ASSIGNMENT_STALE", Assert.Throws<DomainException>(() =>
+            job.Complete("first", now.AddSeconds(1), "artifact")).Code);
+        Assert.Equal(PrintStatus.Running, job.Status);
         Assert.True(job.TryStart("second", now.AddSeconds(2), TimeSpan.FromSeconds(1)));
-        Assert.Throws<DomainException>(() => job.Complete("first", "artifact"));
-        job.Complete("second", "artifact"); Assert.Equal(PrintStatus.Completed, job.Status);
+        Assert.Throws<DomainException>(() => job.Complete("first", now.AddSeconds(2), "artifact"));
+        job.Complete("second", now.AddSeconds(2), "artifact"); Assert.Equal(PrintStatus.Completed, job.Status);
         Assert.False(job.TryStart("third", now.AddSeconds(4), TimeSpan.FromSeconds(1)));
     }
     [Fact] public void GlobalRolesAreSummedAndDoNotElevateUnrelatedCapabilities()
