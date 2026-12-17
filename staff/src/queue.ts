@@ -16,7 +16,7 @@ export interface Job extends Command {
 }
 export interface JobStore {
   list(actorId: string): Promise<Job[]>;
-  create(job: Job): Promise<Job>;
+  create(job: Job, consumeDraft?: boolean): Promise<Job>;
   update(previous: Job, job: Job): Promise<boolean>;
   delete(job: Job): Promise<boolean>;
   retryPhoto(previous: Job, key: string, createdAt: number): Promise<boolean>;
@@ -60,12 +60,12 @@ export class OperationQueue {
   constructor(private readonly api: Pick<StaffApi, 'actorId' | 'read' | 'submit'>, private readonly store: JobStore,
     private readonly lock: Lock = lockTab) {}
 
-  async enqueue(gameId: string, label: string, command: Command): Promise<Job> {
+  async enqueue(gameId: string, label: string, command: Command, consumeDraft = false): Promise<Job> {
     const job: Job = {
       ...command, key: command.key ?? crypto.randomUUID(), createdAt: Date.now(),
       gameId, label, actorId: this.api.actorId, state: 'queued',
     };
-    const stored = await this.store.create(job);
+    const stored = await this.store.create(job, consumeDraft);
     this.notify();
     return stored;
   }
@@ -106,31 +106,33 @@ export async function advance(job: Job, api: Pick<StaffApi, 'read' | 'submit'>):
   try {
     if (job.operation) {
       const status = await api.read<RemoteStatus>(job.service, job.operation, AbortSignal.timeout(8_000), job.gameId);
-      if (status.status === 'Completed') return complete(job, status.resourceId);
+      if (status.status === 'Completed') return confirmed(job, status.resourceId);
       if (status.status === 'Failed') return { ...job, state: 'conflict', error: status.lastError ?? status.code ?? 'REQUEST_FAILED' };
       return job.error === 'GAME_ACCESS_DENIED' ? { ...job, error: undefined } : job;
     }
     const response = await api.submit(job, AbortSignal.timeout(12_000));
     const location = pendingOperation(response);
-    if (location) {
-      if (!/^\/operations\/[a-zA-Z0-9_-]+$/.test(location)) throw new ApiError(422, 'INVALID_OPERATION');
-      return { ...job, operation: location, state: 'accepted', error: undefined };
-    }
+    if (location) return { ...job, operation: location, state: 'accepted', error: undefined };
     const data = await json<{ id?: string } | undefined>(response);
-    return complete(job, data?.id);
+    return confirmed(job, data?.id);
   } catch (error) {
     if (!(error instanceof ApiError)) return job;
     // This gateway refusal occurs before forwarding the command. Keep the original
     // request and operation ID; access can be restored and a fresh key is not safe.
     if (error.status === 403 && error.code === 'GAME_ACCESS_DENIED')
       return job.error === error.code ? job : { ...job, error: error.code };
-    // Losing access to the status endpoint does not prove the accepted request failed.
+    // A failed status read does not establish that the already accepted operation failed.
+    // If its identifier is unavailable, replay the original request with the exact same key and bytes.
     if (job.operation) return error.status === 404 ? { ...job, operation: undefined, state: 'queued', error: undefined } : job;
     if ([401, 408, 429].includes(error.status) || error.status >= 500 || error.code === 'SESSION_CHANGED') return job;
     return { ...job, state: 'conflict', error: error.code };
   }
 }
 
-function complete(job: Job, resultId?: string): Job {
+function confirmed(job: Job, resultId?: string): Job {
+  // An intake receipt or retake always returns an identifier after durable delivery. An empty
+  // successful response (for example a proxy error) isn't proof that we can delete the photo.
+  const photo = job.service === 'intake' && (job.path === '/receipts' || /^\/receipts\/[^/]+\/retakes$/.test(job.path));
+  if (photo && (typeof resultId !== 'string' || !resultId.trim())) return job;
   return { ...job, body: undefined, token: undefined, state: 'done', resultId, error: undefined };
 }

@@ -18,7 +18,7 @@ public sealed class PrintJob
     public DateTimeOffset? NextAttemptAt { get; private set; }
     public int StorageFailures { get; private set; }
     public IReadOnlyList<ManifestEntry> Manifest => Snapshot.Blanks.Select(b => new ManifestEntry("answer-blank", b.Blank.Id))
-        .Concat(Snapshot.Tasks.Select(t => new ManifestEntry("task-statement", t.Id))).ToArray();
+        .Concat(Snapshot.Tasks.SelectMany(t => Enumerable.Repeat(new ManifestEntry("task-statement", t.Id), t.Copies))).ToArray();
 
     public PrintJob(string id, string gameId, string? teamId, PrintSnapshot snapshot,
         PrintStatus status = PrintStatus.Pending, string? artifactUrl = null, PrintFailure? error = null,

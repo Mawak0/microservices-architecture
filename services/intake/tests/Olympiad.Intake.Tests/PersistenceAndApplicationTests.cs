@@ -169,6 +169,35 @@ public sealed class PersistenceAndApplicationTests
     }
 
     [Fact]
+    public async Task SlowFailedDeliveryDoesNotStarveOtherEventsAndIsRetried()
+    {
+        using var fixture = new Fixture(); await fixture.InitializeAsync();
+        var first = new UploadAbandoned("first", fixture.Clock.Now, "first-upload");
+        var second = new UploadAbandoned("second", fixture.Clock.Now.AddSeconds(1), "second-upload");
+        await fixture.Database.ExecuteAsync(async (tx, ct) =>
+        {
+            await tx.Outbox.AddAsync(first, ct);
+            await tx.Outbox.AddAsync(second, ct);
+            return true;
+        }, default);
+        var publisher = new RecordingPublisher
+        {
+            Failure = new HttpRequestException("slow failure"),
+            BeforePublish = () => fixture.Clock.Now = fixture.Clock.Now.AddSeconds(10)
+        };
+        var delivery = new DeliverPendingEvent(fixture.Database, publisher, fixture.Clock);
+        await Assert.ThrowsAsync<HttpRequestException>(() => delivery.ExecuteAsync(default));
+        publisher.Failure = null; publisher.BeforePublish = null;
+        Assert.True(await delivery.ExecuteAsync(default));
+        Assert.Equal(second.EventId, publisher.Events[1].EventId);
+        Assert.False(await delivery.ExecuteAsync(default));
+        fixture.Clock.Now = fixture.Clock.Now.AddMilliseconds(251);
+        Assert.True(await delivery.ExecuteAsync(default));
+        Assert.Equal(first.EventId, publisher.Events[2].EventId);
+        Assert.False(await delivery.ExecuteAsync(default));
+    }
+
+    [Fact]
     public async Task RestartCannotStealThirtySecondDeliveryLeaseButDeliversAfterExpiry()
     {
         using var fixture = new Fixture(); await fixture.InitializeAsync(); await fixture.OpenGameAsync();

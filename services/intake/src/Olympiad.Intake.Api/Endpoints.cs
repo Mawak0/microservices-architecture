@@ -50,10 +50,16 @@ internal static class Endpoints
                 nextOffset = rows.Count > limit ? (int?)(offset + limit) : null
             });
         }).WithMetadata(new RequiredRoles("observer"));
-        app.MapPost("/receipts/preview", async (HttpContext c, PreviewBlank handler) =>
+        app.MapPost("/receipts/preview", async (HttpContext c, PreviewBlank handler, RetakeAdmission retakes) =>
         {
             var request = await ReadAsync<PreviewRequest>(c);
-            return Results.Ok(await handler.ExecuteAsync(Required(request.GameId), Required(request.QrToken), c.RequestAborted));
+            var gameId = Required(request.GameId);
+            var qrToken = Required(request.QrToken);
+            var result = request.Retake is { } retake
+                ? await retakes.PreviewAsync(gameId, qrToken,
+                    new(Required(retake.ReceiptId), Required(retake.CheckId), Required(retake.RetakeId)), c.RequestAborted)
+                : await handler.ExecuteAsync(gameId, qrToken, c.RequestAborted);
+            return Results.Ok(result);
         }).WithMetadata(new RequiredRoles("observer"));
         app.MapPost("/integrations/retake-cancellations", async (HttpContext c, CancelRetakeUpload handler) =>
         {
@@ -119,7 +125,7 @@ internal static class Endpoints
         public required string ImageMediaType { get; init; }
         public required bool LegibilityConfirmed { get; init; }
     }
-    private sealed record PreviewRequest(string GameId, string QrToken);
+    private sealed record PreviewRequest(string GameId, string QrToken, RetakeSelection? Retake = null);
     private static void ValidateVersion(int version)
     { if (version < 1) throw new IntakeException(IntakeError.ValidationError, "Admission version must be positive."); }
     private static OperationIdentity Identity<T>(HttpContext context, T request)

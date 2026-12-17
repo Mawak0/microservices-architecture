@@ -43,7 +43,11 @@ public sealed class RepositoryTests
             Assert.Equal("blank", (await s.Blanks.FindByTokenAsync("qr", ct))?.Id);
             Assert.Equal("task-1", (await s.Blanks.FindAsync("blank", ct))?.TaskId);
             Assert.Equal("hash", (await s.Idempotency.FindAsync("scope", "key", ct))?.Fingerprint);
-            Assert.Single(await s.Outbox.GetPendingAsync(10, ct)); await s.Outbox.MarkDeliveredAsync("event", ct);
+            Assert.Single(await s.Outbox.GetPendingAsync(10, ct));
+            var now = DateTimeOffset.UtcNow;
+            var claimed = await s.Outbox.ClaimNextAsync("token", now, now.AddMinutes(1), ct);
+            Assert.NotNull(claimed); Assert.Equal("event", claimed.Event.EventId);
+            Assert.True(await s.Outbox.CompleteAsync("event", claimed.WorkerToken, now, ct));
             Assert.Empty(await s.Outbox.GetPendingAsync(10, ct)); Assert.Equal(3, await s.Blanks.ReserveNumbersAsync(1, ct));
             return true;
         }, default);

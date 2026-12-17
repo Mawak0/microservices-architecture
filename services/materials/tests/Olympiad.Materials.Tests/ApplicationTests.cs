@@ -49,25 +49,38 @@ public sealed class ApplicationTests
         var repeat = await handler.ExecuteAsync(Sample.Admin(), command, default);
         Assert.Equal(first.Id, repeat.Id); Assert.Equal("layout/v1", repeat.Snapshot.Template.Key);
     }
-    [Fact] public async Task OutboxContinuesAfterRepeatedRejectionAndRetriesWithSameEventId()
+    [Fact] public async Task OutboxRetainsStableIdentityAcrossTransientFailure()
     {
-        var store = new MemoryTransactions();
-        var publisher = new RecordingPublisher { RejectedEventId = "first" };
-        var first = new MaterialEvent("first", "KitPrepared", DateTimeOffset.UtcNow, "kit", "game", "team", KitId: "kit");
-        var next = first with { EventId = "next", AggregateId = "other-kit", KitId = "other-kit" };
-        await store.ExecuteAsync(async (s, ct) =>
-        {
-            await s.Outbox.AddAsync(first, ct);
-            await s.Outbox.AddAsync(next, ct);
-            return true;
-        }, default);
-        var processor = new PublishOutbox(store, publisher);
+        var store = new MemoryTransactions(); var publisher = new RecordingPublisher { Unavailable = true };
+        var message = new MaterialEvent("event", "KitPrepared", DateTimeOffset.UtcNow, "kit", "game", "team", KitId: "kit");
+        await store.ExecuteAsync(async (s, ct) => { await s.Outbox.AddAsync(message, ct); return true; }, default);
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
+        var processor = new PublishOutbox(store, publisher, clock);
         await Assert.ThrowsAsync<DependencyUnavailableException>(() => processor.ExecuteAsync(default));
-        await Assert.ThrowsAsync<DependencyUnavailableException>(() => processor.ExecuteAsync(default));
-        publisher.RejectedEventId = null;
-        Assert.Equal(1, await processor.ExecuteAsync(default));
+        publisher.Unavailable = false;
         Assert.Equal(0, await processor.ExecuteAsync(default));
-        Assert.Equal(new[] { "first", "next", "first", "first" }, publisher.Attempts.Select(e => e.EventId));
+        clock.Advance(TimeSpan.FromMilliseconds(250));
+        Assert.Equal(1, await processor.ExecuteAsync(default)); Assert.Equal(0, await processor.ExecuteAsync(default));
+        Assert.Equal(publisher.Attempts[0], publisher.Attempts[1]);
+    }
+    [Theory]
+    [InlineData(2, false, 2)]
+    [InlineData(5, false, 5)]
+    [InlineData(2, true, 0)]
+    public async Task FullKitPrintingHonorsStoredCountsAndSharedCards(int cards, bool shared, int expected)
+    {
+        var dependency = new StubDependencies();
+        dependency.Game = new("game", true, 3, cards, shared, "layout/v1", Sample.Game().Tasks, Sample.Game().TemplateParameters);
+        var transactions = new MemoryTransactions();
+        var kit = await new PrepareKit(dependency, dependency, transactions, Tokens(), dependency)
+            .ExecuteAsync(Sample.Admin("kit"), new("game", "team"), default);
+        var handler = new CreatePrintJob(dependency, dependency, dependency, dependency, transactions);
+        var command = new CreatePrintJobCommand("game", "team", [], [], kit.Id);
+        var job = await handler.ExecuteAsync(Sample.Admin("print"), command, default);
+        Assert.Equal(kit.BlankIds, job.Manifest.Where(item => item.Kind == "answer-blank").Select(item => item.Id));
+        Assert.Equal(expected, job.Manifest.Count(item => item.Kind == "task-statement"));
+        dependency.Unavailable = true;
+        Assert.Equal(job.Id, (await handler.ExecuteAsync(Sample.Admin("print"), command, default)).Id);
     }
     [Fact] public async Task RealRegistryAndSignatureAreBothRequired()
     {

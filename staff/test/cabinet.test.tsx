@@ -1,8 +1,11 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { StaffApp, type Area } from '../src/app';
+import { StaffApp, type Area, type Workstation } from '../src/app';
+import { useQuery } from '../src/query';
+import { observerAreas } from '../src/observer';
 import { OutboxStore } from '../src/outbox-store';
+import { reviewAreas } from '../src/reviewer';
 
 const directory = { tournaments: [{ id: 't', name: 'Финал', games: [
   { id: 'g', name: 'Бонусы', tasks: [], teams: [] }, { id: 'd', name: 'Домино', tasks: [], teams: [] },
@@ -21,6 +24,8 @@ it('shows only authorized rooms and guards an unfinished action on game switch',
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
   render(<StaffApp areas={areas}/>);
   const picker = await screen.findByLabelText('Игра');
+  expect(screen.getByRole('heading', { name: 'Проверка' })).toBeDefined();
+  expect(screen.getByText('Выберите игру в верхней панели.')).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Приём' })).toBeNull();
   fireEvent.change(picker, { target: { value: 'g' } });
   fireEvent.click(screen.getByText('Бонусы · проверка'));
@@ -30,7 +35,36 @@ it('shows only authorized rooms and guards an unfinished action on game switch',
   expect(screen.getByText('Домино · проверка')).toBeDefined();
   expect(confirm).toHaveBeenCalledTimes(2);
   fireEvent(window, new Event('offline'));
-  expect(screen.getByText('На связи')).toBeDefined();
+  expect(screen.getByText('Онлайн')).toBeDefined();
+});
+
+it('opens each administrator section immediately when the catalog contains one game', async () => {
+  sessionStorage.setItem('staff-game:admin', 'removed-game');
+  const onlyGame = { tournaments: [{ ...directory.tournaments[0], games: [directory.tournaments[0].games[0]] }] };
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path === '/api/session') return answer({ id: 'admin', roles: ['admin'] });
+    if (path === '/api/context') return answer(onlyGame);
+    return answer({ items: [], nextOffset: null });
+  }));
+
+  render(<StaffApp areas={[...observerAreas, ...reviewAreas]}/>);
+  expect((await screen.findByLabelText<HTMLSelectElement>('Игра')).value).toBe('g');
+  const sections = [
+    ['Печать', 'Печатные материалы'],
+    ['Приём бланков', 'Приём бланков'],
+    ['Проверка ответов', 'Проверка ответов'],
+    ['Администрирование', 'Администрирование проверки'],
+  ];
+  for (const [tab, heading] of sections) {
+    const button = screen.getByRole('button', { name: tab, exact: true });
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('heading', { name: heading, exact: true })).toBeDefined();
+    if (tab === 'Печать') {
+      expect(await screen.findByText('Бланки по этим фильтрам не найдены.')).toBeDefined();
+      expect(screen.getByText('Заданий печати пока нет.')).toBeDefined();
+    }
+  }
 });
 
 it('returns to login and does not show another profile’s queue', async () => {
@@ -64,6 +98,26 @@ it('offers recovery when the catalog could not be read', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
   expect(await screen.findByLabelText('Игра')).toBeDefined();
 });
+
+it('does not reload an idle list when the local outbox is polled, but refreshes it on focus', async () => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  sessionStorage.setItem('staff-game:idle-user', 'g');
+  const sender = vi.fn(async (path: string) => path === '/api/session'
+    ? answer({ id: 'idle-user', roles: ['observer'] }) : path === '/api/context' ? answer(directory) : answer({ items: [] }));
+  vi.stubGlobal('fetch', sender);
+  function List({ api, game, jobs }: Workstation) {
+    const list = useQuery(signal => api.read<{ items: unknown[] }>('materials', '/blanks?gameId=' + game.id, signal), [api, game.id, jobs]);
+    return <p>{list.data ? 'Список загружен' : 'Загрузка'}</p>;
+  }
+  render(<StaffApp areas={[{ id: 'list', role: 'observer', title: 'Список', view: List }]}/>);
+  await screen.findByText('Список загружен');
+  const reads = () => sender.mock.calls.filter(([path]) => path.startsWith('/api/materials/blanks')).length;
+  expect(reads()).toBe(1);
+  await new Promise(resolve => setTimeout(resolve, 4200));
+  expect(reads()).toBe(1);
+  fireEvent.focus(window);
+  await waitFor(() => expect(reads()).toBe(2));
+}, 10_000);
 
 
 it('refreshes accessible games when the cabinet regains focus', async () => {

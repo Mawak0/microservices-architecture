@@ -8,11 +8,13 @@ namespace Olympiad.Intake.Infrastructure.Http;
 internal sealed class DependencyHttp(HttpClient client)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    public async Task<T> GetAsync<T>(string path, CancellationToken ct)
+    public async Task<T> GetAsync<T>(string path, CancellationToken ct, IntakeError? conflict = null)
     {
         using var response = await SendAsync(() => client.GetAsync(path, ct));
         if (response.StatusCode == HttpStatusCode.NotFound)
             throw new IntakeException(IntakeError.NotFound, "The requested dependency resource was not found.");
+        if (conflict is { } rejected && response.StatusCode == HttpStatusCode.Conflict)
+            throw new IntakeException(rejected, "The dependency no longer authorizes this request.");
         return await ReadAsync<T>(response, ct);
     }
     public async Task<T> PostAsync<T>(string path, object body, CancellationToken ct, IntakeError? rejected = null, string? idempotencyKey = null)

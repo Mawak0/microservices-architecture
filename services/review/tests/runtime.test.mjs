@@ -176,6 +176,83 @@ test('Retake releases a lease, requires a matching event and resumes only the ne
   assert.equal((await getQuota(s)).used, 0);
 });
 
+test('Stale retake requests and deliveries cannot replace or unlock a newer photograph', async () => {
+  const { s, id, check, path } = await assignedWork('checks');
+  const request = (imageVersion, role = 'admin', assignmentToken) => api('POST', path + '/retakes', {
+    role, assignmentToken, body: { revision: 0, ...(imageVersion === undefined ? {} : { imageVersion }) }
+  });
+  const delivery = (ticketId, version) => ({
+    eventId: key(), type: 'RetakeImageStored', aggregateId: check.receiptId, occurredAt: check.lease.expiresAt,
+    data: { retakeId: ticketId, checkId: id, receiptId: check.receiptId, blankId: check.blankId,
+      gameId: check.gameId, imageVersion: version, admissionVersion: check.admissionVersion }
+  });
+  const apply = body => api('POST', '/integrations/retake-images', { role: 'system', body });
+  const getTicket = ticket => api('GET', '/integrations/retakes/' + id + '/' + ticket, { role: 'system' });
+  const first = expectStatus(await request(1), 201), firstImage = delivery(first.id, 2);
+  expectStatus(await apply(firstImage), 200);
+  expectError(await getTicket(first.id), 404, 'RETAKE_NOT_AVAILABLE');
+  expectError(await request(1), 409, 'IMAGE_VERSION_CONFLICT');
+  expectError(await request(undefined), 409, 'IMAGE_VERSION_CONFLICT');
+  expectError(await request(0), 422, 'VALIDATION_ERROR');
+
+  const current = expectStatus(await api('POST', path + '/claim', { role: 'checker-2' }), 200);
+  assert.equal(current.revision, 0); assert.equal(current.imageVersion, 2);
+  expectError(await request(1, 'checker-2', current.lease.token), 409, 'IMAGE_VERSION_CONFLICT');
+  assert.equal(expectStatus(await api('GET', path, { role: 'checker-2' }), 200).lease.token, current.lease.token);
+  const second = expectStatus(await request(2), 201);
+  assert.notEqual(first.id, second.id);
+  // A genuine delayed duplicate is acknowledged without touching the active ticket.
+  assert.equal(expectStatus(await apply({ ...firstImage, eventId: key() }), 200).id, first.id);
+  expectError(await apply(delivery('unissued-ticket', 2)), 409, 'RETAKE_NOT_AVAILABLE');
+  expectError(await apply(delivery(first.id, 3)), 409, 'RETAKE_NOT_AVAILABLE');
+  expectError(await apply(delivery(second.id, 2)), 409, 'RETAKE_VERSION_CONFLICT');
+  expectError(await api('POST', path + '/retakes/' + first.id + '/approve', {
+    role: 'admin', body: { reason: 'Запоздалое подтверждение' }
+  }), 409, 'RETAKE_NOT_AVAILABLE');
+  assert.deepEqual(expectStatus(await getTicket(second.id), 200), second);
+  expectStatus(await apply(delivery(second.id, 3)), 200);
+  let updated = expectStatus(await api('GET', path, { role: 'checker-2' }), 200);
+  assert.equal(updated.imageVersion, 3); assert.equal(updated.revision, 0); assert.equal(updated.status, 'pending');
+
+  // The original ReceiptAccepted event can also arrive late. Its immutable receipt
+  // identity must not be confused with the new working photo.
+  const { id: receiptId, ...data } = s.receipts[0];
+  const original = { eventId: key(), type: 'ReceiptAccepted', aggregateId: receiptId, occurredAt: await clockNow(),
+    data: { receiptId, ...data } };
+  updated = expectStatus(await api('POST', '/integrations/receipts', { role: 'system', body: original }), 200);
+  assert.equal(updated.id, id); assert.equal(updated.imageVersion, 3);
+  expectError(await api('POST', '/integrations/receipts', { role: 'system',
+    body: { ...original, eventId: key(), data: { ...original.data, imageRef: 'fixture://tampered' } }
+  }), 422, 'RECEIPT_MISMATCH');
+  assert.equal((await getQuota(s)).used, 0);
+});
+
+test('A replacement requiring approval cannot be applied until the exact ticket is approved', async () => {
+  const { s, id, check, path } = await assignedWork('checks');
+  const verdict = expectStatus(await api('POST', path + '/verdict', { role: 'checker',
+    assignmentToken: check.lease.token, body: { verdict: 'correct' } }), 200);
+  const ticket = expectStatus(await api('POST', path + '/retakes', { role: 'admin',
+    body: { revision: verdict.revision, imageVersion: verdict.imageVersion } }), 201);
+  assert.equal(ticket.requiresApproval, true); assert.equal(ticket.approved, false);
+  const body = { eventId: key(), type: 'RetakeImageStored', aggregateId: check.receiptId, occurredAt: await clockNow(),
+    data: { retakeId: ticket.id, checkId: id, receiptId: check.receiptId, blankId: check.blankId,
+      gameId: check.gameId, imageVersion: 2, admissionVersion: check.admissionVersion } };
+  const apply = () => api('POST', '/integrations/retake-images', { role: 'system', body });
+  expectError(await apply(), 409, 'RETAKE_APPROVAL_REQUIRED');
+  const pending = expectStatus(await api('GET', path, { role: 'checker' }), 200);
+  assert.equal(pending.imageVersion, 1); assert.equal(pending.verdict, 'correct');
+  assert.deepEqual(pending.history, verdict.history);
+  const approved = expectStatus(await api('POST', path + '/retakes/' + ticket.id + '/approve', {
+    role: 'admin', body: { reason: 'Требуется фотография получше' }
+  }), 200);
+  assert.equal(approved.approved, true);
+  expectStatus(await apply(), 200); expectStatus(await apply(), 200);
+  const updated = expectStatus(await api('GET', path, { role: 'checker' }), 200);
+  assert.equal(updated.imageVersion, 2); assert.equal(updated.verdict, null);
+  assert.deepEqual(updated.history, verdict.history);
+  assert.equal((await eventually(() => events(s.game.id, 'VerdictWithdrawnForRetake'), e => e.length === 1)).length, 1);
+});
+
 test('Appeal availability reflects the source of truth without spending quota', async () => {
   const { s, check, path } = await assignedWork('checks');
   const availability = path + '/appeal-availability';

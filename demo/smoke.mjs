@@ -37,12 +37,6 @@ quota=await api('review','/appeal-quotas/'+g.id);assert.equal(quota.remaining,2)
 await ok('/demo/deadline','POST',{gameId:g.id,reopen:true});assert.equal((await req('/api/review/appeals','POST',{checkId:c.id,reason:'Повтор'},'observer')).status,409);pass('Открытие поздней сдачи не возобновляет срок апелляций');
 const extra=(await api('materials','/blanks','POST',{...body,modifier:null})).blanks[0];const lateImage=(await QRCode.toDataURL(extra.qrToken)).split(',')[1];await api('intake','/receipts','POST',{...submission,qrToken:extra.qrToken,imageBase64:lateImage},'observer');pass('Повторное открытие разрешает позднюю сдачу без удаления истории');
 const d=await ok('/demo/game','POST',{name:'Проверка Домино',system:'domino'});const db=(await api('materials','/blanks','POST',{gameId:d.id,teamId:d.teamId,taskId:d.tasks[0].id,count:1,modifier:null})).blanks[0];await api('intake','/receipts','POST',{...submission,qrToken:db.qrToken,imageBase64:(await QRCode.toDataURL(db.qrToken)).split(',')[1]},'observer');await until(async()=> (await api('review','/checks?gameId='+d.id)).items.length);const dc=await api('review','/checks/next','POST',{gameId:d.id},'checker');await api('review','/checks/'+dc.id+'/verdict','POST',{verdict:'incorrect'},'checker',dc.lease.token);assert.equal((await req('/api/review/appeals','POST',{checkId:dc.id,reason:'Тест запрета'},'observer')).status,409);pass('Домино запрещает апелляции');
-await writeFile(new URL('../.demo-data/smoke-results.json',import.meta.url),JSON.stringify({at:new Date().toISOString(),results},null,2));
-console.log('ALL PASSED '+results.length);
-
-
-
-
 const retakeGame = await ok('/demo/game', 'POST', { name: 'Пересъёмка', system: 'bonuses' });
 const paper = (await api('materials', '/blanks', 'POST', {
   gameId: retakeGame.id, teamId: retakeGame.teamId, taskId: retakeGame.tasks[0].id, count: 1
@@ -56,9 +50,12 @@ const nextRetakeWork = async () => {
   return work?.id ? work : null;
 };
 const firstWork = await until(nextRetakeWork);
-const ticket = await api('review', '/checks/' + firstWork.id + '/retakes', 'POST', { revision: 0 },
+const ticket = await api('review', '/checks/' + firstWork.id + '/retakes', 'POST', { revision: firstWork.revision, imageVersion: firstWork.imageVersion },
   'checker', firstWork.lease.token);
 assert.equal(ticket.receiptId, accepted.id);
+const preview = { gameId: retakeGame.id, qrToken: paper.qrToken,
+  retake: { receiptId: accepted.id, checkId: firstWork.id, retakeId: ticket.id } };
+assert.equal((await api('intake', '/receipts/preview', 'POST', preview, 'observer')).blankId, paper.id);
 const replacement = (await QRCode.toDataURL(paper.qrToken, { scale: 8 })).split(',')[1];
 const changedPhoto = await api('intake', '/receipts/' + accepted.id + '/retakes', 'POST', {
   checkId: firstWork.id, retakeId: ticket.id, qrToken: paper.qrToken, imageBase64: replacement,
@@ -72,3 +69,11 @@ assert.equal(newWork.imageVersion, 2);
 assert.deepEqual(await api('intake', newWork.imageRef, 'GET', undefined, 'checker'), Buffer.from(replacement, 'base64'));
 assert.deepEqual(await api('intake', firstWork.imageRef, 'GET', undefined, 'checker'), Buffer.from(original, 'base64'));
 pass('Пересъёмка сохранила исходный ответ и вернула на проверку новую версию снимка');
+const staleRequest = await req('/api/review/checks/' + firstWork.id + '/retakes', 'POST',
+  { revision: firstWork.revision, imageVersion: firstWork.imageVersion }, 'admin');
+assert.equal(staleRequest.status, 409); assert.equal(staleRequest.data.code, 'IMAGE_VERSION_CONFLICT');
+const stalePreview = await req('/api/intake/receipts/preview', 'POST', preview, 'observer');
+assert.ok([404, 409].includes(stalePreview.status));
+pass('Устаревший запрос пересъёмки не может заменить новый снимок');
+await writeFile(new URL('../.demo-data/smoke-results.json',import.meta.url),JSON.stringify({at:new Date().toISOString(),results},null,2));
+console.log('ALL PASSED '+results.length);
