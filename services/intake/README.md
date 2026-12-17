@@ -49,6 +49,8 @@ dotnet run --project src/Olympiad.Intake.Api
 
 ## Конфигурация
 
+[Как подключить доставку в Review и проверить появление задания](../../docs/architecture/intake-review-routing.md)
+
 | Параметр | Назначение |
 |---|---|
 | Dependencies__BaseUrl | Необязательный общий базовый URL зависимостей |
@@ -56,8 +58,9 @@ dotnet run --project src/Olympiad.Intake.Api
 | Dependencies__GamesBaseUrl | GET /games/{id} |
 | Dependencies__TeamsBaseUrl | GET /teams/{id} |
 | Dependencies__MaterialsBaseUrl | POST /blank-verifications |
-| Dependencies__ImagesBaseUrl | Идемпотентное защищённое POST /images |
-| Dependencies__EventsBaseUrl | HTTP-приёмник /events |
+| Dependencies__ReviewBaseUrl | Базовый URL Review для прямой доставки из outbox при S3 и включённых операциях |
+| Dependencies__ImagesBaseUrl | HTTP-хранилище для окружений ContractTests и Testing |
+| Dependencies__EventsBaseUrl | Приёмник /events в тестовом режиме или при отключённых долговременных операциях |
 | Dependencies__AccessToken | Необязательный Bearer для доверенных интеграций |
 | Dependencies__ClockBaseUrl | GET /clock, исключительно ContractTests |
 | Storage__ConnectionString | Host=localhost;Port=55432;Database=intake;Username=intake;Password=... |
