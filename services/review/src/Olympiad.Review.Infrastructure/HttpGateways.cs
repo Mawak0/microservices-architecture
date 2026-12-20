@@ -32,7 +32,14 @@ public sealed class HttpTaskAnswers(DependencyHttp http) : ITaskAnswers
             throw new DomainFailure("DEPENDENCY_INVALID_RESPONSE", FailureKind.Dependency);
         return task.ReferenceAnswer;
     }
-    private sealed record TaskResponse(string Id, string ReferenceAnswer);
+    public async Task<TaskGuide> Guide(string taskId, CancellationToken ct)
+    {
+        var task = await http.Get<TaskResponse>("/tasks/" + Uri.EscapeDataString(taskId), ct);
+        if (task.Id != taskId) throw new DomainFailure("DEPENDENCY_INVALID_RESPONSE", FailureKind.Dependency);
+        return new(taskId, task.Statement, task.MultipleAnswersAllowed, task.CheckerHint);
+    }
+    private sealed record TaskResponse(string Id, string ReferenceAnswer, string? Statement = null,
+        bool? MultipleAnswersAllowed = null, string? CheckerHint = null);
 }
 public sealed class HttpIdentityProvider(DependencyHttp http) : IIdentityProvider
 {

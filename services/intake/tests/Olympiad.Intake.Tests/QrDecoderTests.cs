@@ -40,6 +40,7 @@ public sealed class QrDecoderTests
         image.Erase(SKColors.White);
         using (var canvas = new SKCanvas(image)) { canvas.DrawBitmap(first, 0, 0); canvas.DrawBitmap(second, 400, 0); }
         using var bytes = image.Encode(SKEncodedImageFormat.Png, 100);
+        Assert.True(Assert.Throws<IntakeException>(() => new SkiaQrDecoder().Decode(bytes.ToArray(), "image/png")).AmbiguousCode);
         Assert.Equal(IntakeError.QrUnreadable, Assert.Throws<IntakeException>(() => new SkiaQrDecoder().Decode(bytes.ToArray(), "image/png")).Error);
     }
     private static SKBitmap Qr(string text)

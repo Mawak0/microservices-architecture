@@ -13,5 +13,5 @@ WORKDIR /app
 COPY --from=build /out/ ./
 ENV ASPNETCORE_URLS=http://+:8080 SERVICE_DLL=Olympiad.${SERVICE_TITLE}.Api.dll
 USER app
-HEALTHCHECK --interval=5s --timeout=3s --retries=24 CMD curl -fsS http://localhost:8080/health || exit 1
+HEALTHCHECK --interval=5s --timeout=3s --retries=24 CMD curl -fsS http://localhost:8080/health/ready || exit 1
 ENTRYPOINT ["sh", "-c", "exec dotnet \"$SERVICE_DLL\""]

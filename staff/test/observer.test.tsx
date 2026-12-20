@@ -4,10 +4,11 @@ import { ApiError } from '../src/api';
 import type { Workstation } from '../src/app';
 import { Lookup } from '../src/observer/lookup';
 import { Printing } from '../src/observer/print';
+import { Exceptions } from '../src/observer/manual';
 import { ScanWorkplace } from '../src/observer/scan-workplace';
 import { frame, readScan } from '../src/observer/camera';
 
-vi.mock('../src/observer/camera', () => ({ frame: vi.fn(), readScan: vi.fn() }));
+vi.mock('../src/observer/camera', () => ({ frame: vi.fn(), readScan: vi.fn(), dataUrl: vi.fn(async () => 'data:image/png;base64,AA==') }));
 const scan = { qrToken: 'original-qr', imageBase64: 'AA==', imageMediaType: 'image/png' as const, url: 'data:image/png;base64,AA==' };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.resetAllMocks(); });
 const page = (items: object[]) => ({ items, nextOffset: null });
@@ -183,4 +184,29 @@ it('does not show or submit stale blank IDs after a print filter changes', async
   fireEvent.click(submit);
   await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1));
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ body: { blankIds: ['new-blank'] } });
+});
+
+it('reads a spare copy without queueing the photo and requires explicit manual selection', async () => {
+  const { props, api, queue } = context();
+  vi.mocked(readScan).mockResolvedValue(scan);
+  api.command.mockImplementationOnce(async () => ({ blankId: 'blank', teamId: 'team', taskNumber: '3',
+    modifier: { kind: 'add', value: 3 }, status: 'accepted' }));
+  render(<Exceptions {...props}/>);
+  const file = new File(['x'], 'image.png', { type: 'image/png' });
+  fireEvent.change(screen.getByLabelText('Фото QR запасного экземпляра'), { target: { files: [file] } });
+  await screen.findByText(/Бланк уже принят/);
+  expect(queue.enqueue).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Команда'), { target: { value: 'team' } });
+  fireEvent.change(screen.getByLabelText('Задача'), { target: { value: 'task' } });
+  await screen.findByText('№ 1 · blank');
+  fireEvent.change(screen.getByLabelText('Выпущенный бланк'), { target: { value: 'blank' } });
+  fireEvent.change(screen.getByLabelText('Фотография ответа'), { target: { files: [file] } });
+  await screen.findByAltText('Снимок для ручного приёма');
+  const save = screen.getByText('Подтвердить ручную сдачу') as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText(/Номер, команда/));
+  fireEvent.click(save);
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1));
+  expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/receipts/manual',
+    body: { teamId: 'team', taskId: 'task', blankId: 'blank', imageBase64: 'AA==', legibilityConfirmed: true } });
 });

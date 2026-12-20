@@ -23,6 +23,8 @@ public sealed record S3Options(string Endpoint, string Region, string AccessKey,
 /// <summary>Private immutable, content-addressed objects; callers persist metadata in their own transaction.</summary>
 public sealed class S3Objects(IAmazonS3 client, string bucket)
 {
+    private static readonly System.Diagnostics.ActivitySource Operations = new("Olympiad.Operations");
+    public Task ProbeAsync(CancellationToken ct) => client.GetBucketLocationAsync(bucket, ct);
     public async Task InitializeAsync(CancellationToken ct)
     {
         try { await client.GetBucketLocationAsync(bucket, ct); }
@@ -42,6 +44,7 @@ public sealed class S3Objects(IAmazonS3 client, string bucket)
 
     public async Task<ObjectMetadata> PutAsync(string owner, ReadOnlyMemory<byte> bytes, string contentType, CancellationToken ct)
     {
+        using var sample = Operations.StartActivity("s3.put");
         if (string.IsNullOrWhiteSpace(owner) || bytes.Length == 0 || bytes.Length > 100 * 1024 * 1024 ||
             contentType is not ("image/png" or "image/jpeg" or "application/pdf" or "application/json"))
             throw new ArgumentException("A bounded supported object and owner are required.");
@@ -64,6 +67,7 @@ public sealed class S3Objects(IAmazonS3 client, string bucket)
     }
     public async Task<ObjectContent> ReadAsync(ObjectMetadata expected, CancellationToken ct)
     {
+        using var sample = Operations.StartActivity("s3.read");
         using var response = await client.GetObjectAsync(bucket, expected.Key, ct);
         if (response.ContentLength != expected.Size || response.Headers.ContentType != expected.ContentType)
             throw new InvalidDataException("Stored object metadata differs from the committed reference.");
