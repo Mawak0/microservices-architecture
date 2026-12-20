@@ -26,6 +26,9 @@ jobs:
         run: node --test demo/persistence.test.mjs
       - name: Check probes during database outage and recovery
         run: |
+          demo_id=$(docker compose -f deploy/compose.yml --env-file deploy/.env ps -q demo)
+          started=$(docker inspect -f '{{.State.StartedAt}}' "$demo_id")
+          curl -fsS http://127.0.0.1:19180/demo/state > /dev/null
           docker compose -f deploy/compose.yml --env-file deploy/.env stop postgres
           for port in 19181 19182 19183; do
             curl -fsS "http://127.0.0.1:$port/health/live"
@@ -40,6 +43,8 @@ jobs:
           for port in 19181 19182 19183; do
             curl -fsS --retry 30 --retry-delay 1 "http://127.0.0.1:$port/health/ready"
           done
+          test "$started" = "$(docker inspect -f '{{.State.StartedAt}}' "$demo_id")"
+          curl -fsS http://127.0.0.1:19180/demo/state > /dev/null
       - name: Verify storage degradation without closing durable intake
         run: |
           docker compose -f deploy/compose.yml --env-file deploy/.env stop s3

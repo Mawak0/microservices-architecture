@@ -16,6 +16,8 @@ const ports={materials:19181,intake:19182,review:19183};
 const data=join(root,'.demo-data'); await mkdir(data,{recursive:true});
 if(!process.env.PGHOST||!process.env.PGDATABASE||!process.env.PGUSER) throw Error('Configure PGHOST, PGDATABASE and PGUSER for the demonstration database');
 const {Pool}=require('pg'); const database=new Pool();
+// pg discards a broken idle connection. Without a listener the error terminates the whole stand.
+database.on('error', error => console.warn('PostgreSQL idle connection lost', error.code));
 await database.query('CREATE TABLE IF NOT EXISTS demo_state(id INTEGER PRIMARY KEY CHECK(id=1),document JSONB NOT NULL)');
 const events=new EventStore(database); await events.initialize();
 let state=(await database.query('SELECT document FROM demo_state WHERE id=1')).rows[0]?.document||{games:[],requests:[]};
