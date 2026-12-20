@@ -50,6 +50,24 @@ public class CachedImageReaderTests
         Assert.Equal(1, JsonSerializer.SerializeToElement(warm.Report()).GetProperty("invalid").GetInt32());
     }
 
+    [Fact]
+    public async Task UnavailableRedisEndpointDoesNotBlockStorageOrNextLocalHit()
+    {
+        // Reserve a loopback port without listening. The real client cannot establish a connection.
+        using var reserved = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork,
+            System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+        reserved.Bind(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
+        using var redis = new RedisImages(reserved.LocalEndPoint!.ToString()!);
+        var source = new Source();
+        using var cache = new CachedImageReader(source, redis, 10, TimeSpan.FromMinutes(1));
+        Assert.Equal(Photo, await cache.ReadAsync(Image, default).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(Photo, await cache.ReadAsync(Image, default));
+        Assert.Equal(1, source.Reads);
+        var report = JsonSerializer.SerializeToElement(cache.Report());
+        Assert.Equal(1, report.GetProperty("cacheErrors").GetInt32());
+        Assert.Equal(1, report.GetProperty("localHits").GetInt32());
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
