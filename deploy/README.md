@@ -47,3 +47,10 @@ dotnet run --project tools/Olympiad.Storage.Maintenance -- intake --apply --serv
 ## Эксплуатация
 
 [Пробы живости и готовности, карты Шухарта, резервные копии и восстановление](../docs/architecture/health-and-recovery.md)
+
+## Кеш фотографий
+
+Compose подключает только Intake к внутренней сети Redis (photos:6379).
+IMAGE_CACHE_LOCAL_MIB=0 отключает локальный слой для проверки общего кеша.
+При остановке photos приём и выдача из S3 продолжаются. Подробности и метрики
+описаны в services/intake/SERVICE.md.

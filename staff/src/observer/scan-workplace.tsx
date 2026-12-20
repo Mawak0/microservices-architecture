@@ -1,3 +1,5 @@
+import { originals } from './originals';
+import { Recent } from './recent';
 import { useEffect, useRef, useState } from 'react';
 import { type Workstation } from '../app';
 import { message } from '../messages';
@@ -19,6 +21,15 @@ export function ScanWorkplace(ctx: Workstation) {
   const [retake, pickRetake] = useState<Retake>();
   const [scan, setScan] = useState<Scan>();
   const [blank, setBlank] = useState<Blank>();
+  const [uncompressed, keepSize] = useState(false);
+  const [archiveRevision, refreshArchive] = useState(0);
+  const [archiveError, warn] = useState(false);
+  function remember(file: Blob) {
+    void originals(ctx.actor.id, game.id, file).then(() => {
+      refreshArchive(value => value + 1);
+      warn(false);
+    }, () => warn(true));
+  }
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const [camera, setCamera] = useState(false);
@@ -58,12 +69,14 @@ export function ScanWorkplace(ctx: Workstation) {
     setBlank(undefined);
     setProblem('');
     try {
-      const latest = await readScan(await source());
+      const original = await source();
+      const latest = await readScan(original, undefined, !uncompressed);
       const alreadyQueued = ctx.jobs.some(job => job.state !== 'conflict' &&
         (job.body as { qrToken?: string; retakeId?: string } | undefined)?.qrToken === latest.qrToken &&
         (job.body as { retakeId?: string }).retakeId === retake?.id);
       if (alreadyQueued) { setProblem('Этот бланк уже находится в очереди отправки.'); return; }
       setScan(latest);
+      remember(original);
       setDirty(true);
       if (online && !retake) {
         try {
@@ -100,6 +113,10 @@ export function ScanWorkplace(ctx: Workstation) {
 
   return <section className="panel stack">
     <h2>Сканирование бланков</h2>
+    <Recent owner={ctx.actor.id} game={game.id} revision={archiveRevision}/>
+    {archiveError && <p role="status">Не удалось сохранить отдельную копию оригинала. Снимок для отправки доступен.</p>}
+    <label><input type="checkbox" checked={uncompressed} disabled={busy}
+      onChange={event => keepSize(event.target.checked)}/>Снимать без сжатия</label>
     <div className="row">
       {devices.length > 1 && <label>Камера<select value={device} onChange={e => setDevice(e.target.value)}>
         <option value="">По умолчанию</option>
@@ -125,6 +142,10 @@ export function ScanWorkplace(ctx: Workstation) {
     {retakes.error != null && <p role="status">Список пересъёмок недоступен.</p>}
     {problem && <p role="alert">{problem}</p>}
     {scan && <div className="stack">
+      {scan.sourceBytes && scan.sentBytes && <p>
+        {Math.ceil(scan.sourceBytes / 1024)} КБ → {Math.ceil(scan.sentBytes / 1024)} КБ.
+        Проверьте читаемость ответа на снимке ниже. При необходимости снимите заново без сжатия.
+      </p>}
       <img className="scanner-preview" src={scan.url} alt="Снимок для отправки"/>
       <p>{blank || retake
         ? (game.teams.find(t => t.id === (blank ?? retake)?.teamId)?.name ?? (blank ?? retake)?.teamId) + ' · задача ' + (blank ?? retake)?.taskNumber

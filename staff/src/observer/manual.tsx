@@ -28,7 +28,7 @@ export function Exceptions({ game, api, online, jobs, queue }: Workstation) {
   async function inspect(file: File) {
     lock(true); report('');
     try {
-      const { qrToken } = await readScan(file);
+      const { qrToken } = await readScan(file, undefined, false);
       const result = await api.command<ScanStatus>({ service: 'intake', path: '/receipts/status',
         body: { gameId: game.id, qrToken } });
       const name = game.teams.find(t => t.id === result.teamId)?.name ?? result.teamId;
