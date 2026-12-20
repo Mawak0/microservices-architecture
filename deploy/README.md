@@ -26,3 +26,9 @@ VersityGW 1.11.0 запускается тем же Compose-файлом с по
 ## Эксплуатация
 
 [Пробы живости и готовности, карты Шухарта, резервные копии и восстановление](../docs/architecture/health-and-recovery.md)
+
+## Кеш фотографий
+
+Для Intake на этой машине задайте ImageCache__Redis=127.0.0.1:16379
+и запустите docker compose -f deploy/compose.yml --env-file deploy/.env up -d photos.
+Без этой переменной используется только память процесса. См. services/intake/SERVICE.md.

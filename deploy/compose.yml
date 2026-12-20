@@ -26,6 +26,15 @@ services:
     ports: ['127.0.0.1:17070:7070']
     volumes:
       - s3-data:/data
+  photos:
+    image: redis:7.4.7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "768mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+    ports: ['127.0.0.1:16379:6379']
 volumes:
   s3-data:
   postgres-data:
