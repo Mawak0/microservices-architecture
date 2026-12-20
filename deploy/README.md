@@ -9,3 +9,7 @@ API требует `Storage__ConnectionString`, например `Host=127.0.0.1
 Для тестов используйте отдельную PostgreSQL-базу и задайте `TEST_POSTGRES_CONNECTION`. Учётная запись тестов должна иметь право создания схем. Каждый тестовый экземпляр получает отдельную схему; повторный запуск того же экземпляра использует её же, проверяя долговечность данных. Тестовая БД одноразовая и не должна содержать данные приложения. Команды: `npm ci --prefix services/<service>`, затем `node tools/review-ci.mjs <service>` для `materials`, `intake`, `review`. CI поднимает настоящий PostgreSQL, включая тесты HTTP и перезапуска.
 
 Резервная копия: `pg_dump --format=custom --dbname="$CONNECTION_STRING" --file=service.dump`. Восстановление в пустую базу: `pg_restore --exit-on-error --dbname="$CONNECTION_STRING" service.dump`. Копировать нужно все три базы; ключ подписи QR хранится в базе материалов и входит в её копию. Проверяйте восстановление на отдельном экземпляре. `docker compose stop` сохраняет том, `docker compose start` запускает его повторно.
+
+## Эксплуатация
+
+[Пробы живости и готовности, карты Шухарта, резервные копии и восстановление](../docs/architecture/health-and-recovery.md)

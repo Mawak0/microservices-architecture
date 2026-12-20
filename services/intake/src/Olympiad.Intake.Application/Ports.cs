@@ -5,7 +5,12 @@ namespace Olympiad.Intake.Application;
 public interface IClock { ValueTask<DateTimeOffset> NowAsync(CancellationToken cancellationToken); }
 public interface IAdmissionGateway { Task<Admission> GetAsync(string gameId, CancellationToken cancellationToken); }
 public interface ITeamAdmissionGateway { Task<TeamAdmission> GetAsync(string teamId, CancellationToken cancellationToken); }
-public interface IBlankRegistry { Task<BlankBinding> VerifyAsync(string qrToken, CancellationToken cancellationToken); }
+public interface IBlankRegistry
+{
+    Task<BlankBinding> VerifyAsync(string qrToken, CancellationToken cancellationToken);
+    Task<BlankBinding> ResolveAsync(string blankId, CancellationToken ct) =>
+        throw new IntakeException(IntakeError.InvalidQr, "Manual selection is unavailable.");
+}
 public interface IImageQrDecoder { string Decode(ReadOnlyMemory<byte> image, string mediaType); }
 public interface IImageStorage
 {

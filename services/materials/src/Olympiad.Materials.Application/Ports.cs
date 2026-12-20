@@ -29,6 +29,8 @@ public interface IKitRepository
 }
 public interface IPrintJobRepository
 {
+    Task<PrintJob?> FindReusableAsync(string game, string? team, PrintSnapshot snapshot, CancellationToken ct)
+        => Task.FromResult<PrintJob?>(null);
     Task AddAsync(PrintJob job, CancellationToken cancellationToken);
     Task<PrintJob?> FindAsync(string id, CancellationToken cancellationToken);
     Task<PrintJob?> FindNextPendingAsync(DateTimeOffset now, CancellationToken cancellationToken);

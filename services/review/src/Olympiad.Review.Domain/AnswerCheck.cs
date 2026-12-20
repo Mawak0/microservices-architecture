@@ -7,13 +7,14 @@ public sealed record ExpiredAssignment(string Token, bool Expired);
 public sealed record VerdictRecord(Verdict Verdict, string ActorId, DateTimeOffset RecordedAt, string? Reason);
 public sealed record CheckSnapshot(string Id, Receipt Receipt, string ReferenceAnswer, CheckStage Stage, Assignment? Assignment,
     IReadOnlyList<ExpiredAssignment> PreviousAssignments, Verdict? OriginalVerdict,
-    Verdict? Verdict, IReadOnlyList<VerdictRecord> History);
+    Verdict? Verdict, IReadOnlyList<VerdictRecord> History, string? RecheckReason = null);
 
 /// <summary>One received answer and its fenced ownership; owns every verdict revision.</summary>
 public sealed class AnswerCheck
 {
     private readonly List<ExpiredAssignment> previous;
     private readonly List<VerdictRecord> history;
+    public string? RecheckReason { get; private set; }
     public string Id { get; }
     public Receipt Receipt { get; }
     public string ReferenceAnswer { get; }
@@ -25,6 +26,7 @@ public sealed class AnswerCheck
     public IReadOnlyList<VerdictRecord> History => history.AsReadOnly();
     private AnswerCheck(CheckSnapshot snapshot)
     {
+        RecheckReason = snapshot.RecheckReason;
         Id = snapshot.Id; Receipt = snapshot.Receipt; ReferenceAnswer = snapshot.ReferenceAnswer; Stage = snapshot.Stage;
         Assignment = snapshot.Assignment; OriginalVerdict = snapshot.OriginalVerdict; Verdict = snapshot.Verdict;
         previous = [.. snapshot.PreviousAssignments]; history = [.. snapshot.History];
@@ -39,7 +41,7 @@ public sealed class AnswerCheck
     }
     public static AnswerCheck Restore(CheckSnapshot snapshot) => new(snapshot);
     public CheckSnapshot Snapshot() => new(Id, Receipt, ReferenceAnswer, Stage, Assignment, previous.ToArray(),
-        OriginalVerdict, Verdict, history.ToArray());
+        OriginalVerdict, Verdict, history.ToArray(), RecheckReason);
     public bool Expire(DateTimeOffset now)
     {
         if (Assignment is null || now < Assignment.ExpiresAt) return false;
@@ -67,11 +69,22 @@ public sealed class AnswerCheck
         RequireOwner(actorId, token, now, mayReleaseOtherOwner); Invalidate();
         Stage = Stage == CheckStage.AppealChecking ? CheckStage.AppealPending : CheckStage.Pending;
     }
+    public void Reopen(string reason)
+    {
+        if (Stage != CheckStage.Checked || Verdict is null || Assignment is not null)
+            throw new DomainFailure("RECHECK_CONFLICT");
+        RecheckReason = Required.Text(reason);
+        Verdict = null;
+        Stage = CheckStage.Pending;
+    }
+
     public void Record(Verdict verdict, string actorId, string token, DateTimeOffset now)
     {
         RequireOwner(actorId, token, now);
         if (Stage != CheckStage.Checking) throw new DomainFailure("CHECK_ALREADY_ASSIGNED");
-        Append(verdict, actorId, now, null); OriginalVerdict = verdict;
+        Append(verdict, actorId, now, RecheckReason);
+        RecheckReason = null;
+        OriginalVerdict ??= verdict;
         Invalidate(); Stage = CheckStage.Checked;
     }
     public void OpenAppeal()
@@ -95,7 +108,7 @@ public sealed class AnswerCheck
     }
     public void Correct(Verdict verdict, string actorId, DateTimeOffset now, string reason)
     {
-        if (OriginalVerdict is null) throw new DomainFailure("CHECK_NOT_REVIEWED");
+        if (Verdict is null) throw new DomainFailure("CHECK_NOT_REVIEWED");
         Append(verdict, actorId, now, Required.Text(reason));
         var appealed = Stage is CheckStage.AppealChecking or CheckStage.AppealPending;
         Invalidate(); Stage = appealed ? CheckStage.AppealPending : CheckStage.Checked;

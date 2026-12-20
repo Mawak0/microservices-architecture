@@ -3,7 +3,13 @@ namespace Olympiad.Review.Application;
 public interface IClock { Task<DateTimeOffset> Now(CancellationToken cancellationToken); }
 public interface IGameProfiles { Task<GameProfile> Get(string id, CancellationToken cancellationToken); }
 public interface IAcceptedReceipts { Task<Receipt> Get(string id, CancellationToken cancellationToken); }
-public interface ITaskAnswers { Task<string> Get(string taskId, CancellationToken cancellationToken); }
+public sealed record TaskGuide(string TaskId, string? Statement, bool? MultipleAnswersAllowed, string? CheckerHint);
+public interface ITaskAnswers
+{
+    Task<string> Get(string taskId, CancellationToken cancellationToken);
+    Task<TaskGuide> Guide(string taskId, CancellationToken ct) =>
+        Task.FromResult(new TaskGuide(taskId, null, null, null));
+}
 public sealed record AuthenticatedActor(string Id, IReadOnlyList<string> Roles);
 public interface IIdentityProvider { Task<AuthenticatedActor?> Authenticate(string token, CancellationToken cancellationToken); }
 

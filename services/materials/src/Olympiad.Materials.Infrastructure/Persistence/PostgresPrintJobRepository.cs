@@ -8,13 +8,37 @@ namespace Olympiad.Materials.Infrastructure.Persistence;
 internal sealed class PostgresPrintJobRepository(NpgsqlConnection connection, NpgsqlTransaction transaction)
     : PostgresRepository(connection, transaction), IPrintJobRepository
 {
+    private static string CacheKey(string game, string? team, PrintSnapshot snapshot)
+    {
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new { renderer = "pdf-v1", game, team, document = StoredSnapshot.Serialize(snapshot) });
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+    }
+
+    public Task<PrintJob?> FindReusableAsync(string game, string? team, PrintSnapshot snapshot, CancellationToken ct)
+        => FindByAsync("""
+            cache_key=@key AND (status IN ('Pending','Running') OR
+                (status='Completed' AND cache_until > now() AND
+                    EXISTS (SELECT 1 FROM pdf_artifacts a WHERE a.print_job_id=print_jobs.id)))
+            ORDER BY created_order DESC LIMIT 1
+            """, [("@key", CacheKey(game, team, snapshot))], ct);
+
     public async Task AddAsync(PrintJob job, CancellationToken cancellationToken)
     {
         await using var command = Command("""
-            INSERT INTO print_jobs(id,game_id,team_id,snapshot_json,status,created_order)
-            VALUES(@id,@game,@team,@snapshot,@status,(SELECT COALESCE(MAX(created_order),0)+1 FROM print_jobs))
-            """, ("@id", job.Id), ("@game", job.GameId), ("@team", job.TeamId), ("@snapshot", StoredSnapshot.Serialize(job.Snapshot)), ("@status", job.Status.ToString()));
+            INSERT INTO print_jobs(cache_key,cache_until,id,game_id,team_id,snapshot_json,status,created_order)
+            VALUES(@cache,now()+interval '7 days',@id,@game,@team,@snapshot,@status,(SELECT COALESCE(MAX(created_order),0)+1 FROM print_jobs))
+            """, ("@cache", CacheKey(job.GameId, job.TeamId, job.Snapshot)), ("@id", job.Id), ("@game", job.GameId), ("@team", job.TeamId), ("@snapshot", StoredSnapshot.Serialize(job.Snapshot)), ("@status", job.Status.ToString()));
         await command.ExecuteNonQueryAsync(cancellationToken);
+        // Evict only reusable links. Historical jobs, files and idempotent replays remain valid.
+        await using var prune = Command("""
+            UPDATE print_jobs SET cache_key=NULL, cache_until=NULL
+            WHERE cache_key IS NOT NULL AND status IN ('Completed','Failed') AND
+              (status='Failed' OR cache_until<=now() OR id IN (
+                SELECT id FROM print_jobs WHERE status='Completed' AND cache_key IS NOT NULL
+                ORDER BY created_order DESC OFFSET 999))
+            """);
+        await prune.ExecuteNonQueryAsync(cancellationToken);
     }
     public Task<PrintJob?> FindAsync(string id, CancellationToken cancellationToken) => FindByAsync("id=@id", [("@id", id)], cancellationToken);
     public Task<PrintJob?> FindNextPendingAsync(DateTimeOffset now, CancellationToken cancellationToken) =>

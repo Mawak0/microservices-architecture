@@ -3,4 +3,5 @@
     <ProjectReference Include="../Olympiad.Intake.Application/Olympiad.Intake.Application.csproj" />
     <ProjectReference Include="../Olympiad.Intake.Infrastructure/Olympiad.Intake.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup><ProjectReference Include="../../../../building-blocks/Olympiad.Monitoring.Infrastructure/Olympiad.Monitoring.Infrastructure.csproj" /></ItemGroup>
 </Project>

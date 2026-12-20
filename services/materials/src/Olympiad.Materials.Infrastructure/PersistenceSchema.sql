@@ -27,3 +27,11 @@ PRIMARY KEY(scope,key));
 CREATE TABLE IF NOT EXISTS outbox (
 event_id TEXT PRIMARY KEY, message_json TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY);
 CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(delivered);
+
+CREATE TABLE IF NOT EXISTS monitoring_baselines (
+    profile TEXT NOT NULL, metric TEXT NOT NULL, baseline TEXT NOT NULL,
+    PRIMARY KEY (profile, metric));
+
+ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS cache_key TEXT;
+ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS cache_until TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS print_reuse ON print_jobs(cache_key) WHERE cache_key IS NOT NULL;

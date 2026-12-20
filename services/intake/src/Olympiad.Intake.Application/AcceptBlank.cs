@@ -2,7 +2,8 @@ using Olympiad.Intake.Domain;
 
 namespace Olympiad.Intake.Application;
 
-public sealed record SubmitBlank(string QrToken, ReadOnlyMemory<byte> Image, string ImageMediaType, bool LegibilityConfirmed);
+public sealed record ManualSelection(string GameId, string TeamId, string TaskId, string BlankId);
+public sealed record SubmitBlank(string QrToken, ReadOnlyMemory<byte> Image, string ImageMediaType, bool LegibilityConfirmed, ManualSelection? Manual = null);
 public sealed record AcceptedBlank(Receipt Receipt, bool Replayed);
 public sealed record ImageLimits(int MaximumBytes = 15 * 1024 * 1024);
 
@@ -17,15 +18,35 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
         if (replay is not null) return new(replay, true);
         if (!command.LegibilityConfirmed)
             throw new IntakeException(IntakeError.LegibilityNotConfirmed, "The observer must confirm image legibility.");
-        if (string.IsNullOrWhiteSpace(command.QrToken) || command.ImageMediaType is not ("image/png" or "image/jpeg"))
+        if ((command.Manual is null && string.IsNullOrWhiteSpace(command.QrToken)) || command.ImageMediaType is not ("image/png" or "image/jpeg"))
             throw new IntakeException(IntakeError.ValidationError, "A QR token and supported image media type are required.");
         var image = command.Image;
         if (image.Length == 0 || image.Length > limits.MaximumBytes)
             throw new IntakeException(IntakeError.InvalidImage, "Image exceeds the configured byte limit or is empty.");
-        var scanned = decoder.Decode(image, command.ImageMediaType);
-        if (!string.Equals(scanned, command.QrToken, StringComparison.Ordinal))
-            throw new IntakeException(IntakeError.QrMismatch, "The image QR does not match the submitted token.");
-        var blank = await registry.VerifyAsync(scanned, ct); blank.RequireValid();
+        BlankBinding blank;
+        if (command.Manual is { } choice)
+        {
+            try
+            {
+                decoder.Decode(image, command.ImageMediaType);
+                throw new IntakeException(IntakeError.QrMismatch, "Use normal intake for readable codes.");
+            }
+            catch (IntakeException ex) when (ex.Error == IntakeError.QrUnreadable && !ex.AmbiguousCode)
+            {
+                blank = await registry.ResolveAsync(choice.BlankId, ct);
+            }
+            if (blank.BlankId != choice.BlankId || blank.GameId != choice.GameId ||
+                blank.TeamId != choice.TeamId || blank.TaskId != choice.TaskId)
+                throw new IntakeException(IntakeError.QrMismatch, "Selection does not match the issued blank.");
+        }
+        else
+        {
+            var scanned = decoder.Decode(image, command.ImageMediaType);
+            if (!string.Equals(scanned, command.QrToken, StringComparison.Ordinal))
+                throw new IntakeException(IntakeError.QrMismatch, "The image QR does not match the submitted token.");
+            blank = await registry.VerifyAsync(scanned, ct);
+        }
+        blank.RequireValid();
         var admission = await games.GetAsync(blank.GameId, ct);
         (await teams.GetAsync(blank.TeamId, ct)).RequireEligible(blank);
         var now = await clock.NowAsync(ct);

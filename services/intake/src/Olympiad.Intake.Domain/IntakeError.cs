@@ -11,5 +11,6 @@ public enum IntakeError
 
 public sealed class IntakeException(IntakeError error, string message) : Exception(message)
 {
+    public bool AmbiguousCode { get; init; }
     public IntakeError Error { get; } = error;
 }
