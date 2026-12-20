@@ -1,11 +1,11 @@
 using Olympiad.Review.Domain;
 namespace Olympiad.Review.Application;
 public sealed record LeaseView(string Token, DateTimeOffset ExpiresAt);
-public sealed record HistoryView(string Verdict, string ActorId, DateTimeOffset RecordedAt, string? Reason);
+public sealed record HistoryView(string Verdict, string ActorId, DateTimeOffset RecordedAt, string? Reason, int ImageVersion = 1);
 public sealed record CheckView(string Id, string ReceiptId, string BlankId, string GameId,
     int AdmissionVersion, string TeamId, string ImageRef, string TaskId, string TaskNumber,
     string ReferenceAnswer, string Status, string? AssignedTo, LeaseView? Lease,
-    string? OriginalVerdict, string? Verdict, int Revision, IReadOnlyList<HistoryView> History, int ImageVersion = 1)
+    string? OriginalVerdict, string? Verdict, int Revision, IReadOnlyList<HistoryView> History, int ImageVersion = 1, string? RecheckReason = null)
 {
     public static CheckView AsOf(CheckSnapshot snapshot, DateTimeOffset now)
     {
@@ -28,7 +28,7 @@ public sealed record CheckView(string Id, string ReceiptId, string BlankId, stri
         }, c.Assignment?.ActorId,
         c.Assignment is null ? null : new(c.Assignment.Token, c.Assignment.ExpiresAt),
         c.OriginalVerdict?.Wire(), c.Verdict?.Wire(), c.Revision,
-        c.History.Select(h => new HistoryView(h.Verdict.Wire(), h.ActorId, h.RecordedAt, h.Reason)).ToArray(), c.Receipt.ImageVersion);
+        c.History.Select(h => new HistoryView(h.Verdict.Wire(), h.ActorId, h.RecordedAt, h.Reason, h.ImageVersion)).ToArray(), c.Receipt.ImageVersion, c.RecheckReason);
 }
 public sealed record AppealView(string Id, string CheckId, string Status, string? Outcome, CheckView Check, string? Reason = null)
 {

@@ -22,6 +22,23 @@ internal static class CheckEndpoints
             }
             return Transport.Reply(committed);
         }).WithMetadata(new Roles("integration"));
+        app.MapGet("/checks/{id}/guide", async (string id, HttpContext c, CheckQueries queries, ITaskAnswers tasks) =>
+        {
+            c.Response.Headers.CacheControl = "private, no-store";
+            var check = await queries.Get(id, c.RequestAborted);
+            return Results.Ok(await tasks.Guide(check.TaskId, c.RequestAborted));
+        }).WithMetadata(new Roles("checker"));
+        app.MapGet("/rechecks", async (HttpContext c, Rechecks handler) =>
+        {
+            c.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await handler.Preview(Transport.GameQuery(c),
+                c.Request.Query["taskId"].ToString(), c.RequestAborted));
+        }).WithMetadata(new Roles("admin"));
+        app.MapPost("/rechecks", async (HttpContext c, Rechecks handler) =>
+        {
+            var body = await Transport.Body<RecheckRequest>(c);
+            return Transport.Reply(await handler.Execute(await Transport.Identity(c), body, c.RequestAborted));
+        }).WithMetadata(new Roles("admin"));
         app.MapGet("/checks", async (HttpContext c, ICheckPageReader reader, IClock clock) =>
         {
             var gameId = Transport.GameQuery(c);

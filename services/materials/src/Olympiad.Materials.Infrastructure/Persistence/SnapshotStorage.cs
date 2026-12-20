@@ -15,7 +15,7 @@ internal sealed record StoredSnapshot(string TemplateKey, TemplateBlock[] Answer
     Dictionary<string, TemplateValue> Parameters, StoredBlank[] Blanks, PrintableTask[] Tasks)
 {
     public static string Serialize(PrintSnapshot snapshot) => JsonSerializer.Serialize(new StoredSnapshot(snapshot.Template.Key,
-        snapshot.Template.AnswerSheet.ToArray(), snapshot.Template.TaskSheet.ToArray(), new(snapshot.Parameters),
+        snapshot.Template.AnswerSheet.ToArray(), snapshot.Template.TaskSheet.ToArray(), snapshot.Parameters.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value),
         snapshot.Blanks.Select(StoredBlank.From).ToArray(), snapshot.Tasks.ToArray()));
     public static PrintSnapshot Deserialize(string json)
     {

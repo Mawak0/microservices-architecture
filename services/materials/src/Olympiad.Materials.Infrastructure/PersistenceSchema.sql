@@ -35,3 +35,11 @@ CREATE INDEX IF NOT EXISTS print_jobs_game_search ON print_jobs(game_id,created_
 
 ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
 ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS storage_failures INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS monitoring_baselines (
+    profile TEXT NOT NULL, metric TEXT NOT NULL, baseline TEXT NOT NULL,
+    PRIMARY KEY (profile, metric));
+
+ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS cache_key TEXT;
+ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS cache_until TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS print_reuse ON print_jobs(cache_key) WHERE cache_key IS NOT NULL;

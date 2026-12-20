@@ -37,7 +37,7 @@ export async function belongsToGame({ service, segment, rest, method, url, bytes
     if (service === 'review' && segment === 'appeals' && !id)
       return await checkInGame(field(bytes, 'checkId'));
     const next = service === 'review' && (segment === 'checks' || segment === 'appeals') && id === 'next';
-    const preview = service === 'intake' && segment === 'receipts' && id === 'preview';
+    const preview = service === 'intake' && segment === 'receipts' && ['preview', 'status', 'manual'].includes(id);
     if (!id || (rest.length === 1 && (next || preview)))
       return field(bytes, 'gameId') === gameId;
   }

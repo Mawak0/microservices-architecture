@@ -15,6 +15,17 @@ public interface IReceiptWorklistReader
 public sealed class PreviewBlank(IIntakeUnitOfWork store, IBlankRegistry registry, IAdmissionGateway games,
     ITeamAdmissionGateway teams, IClock clock)
 {
+    public async Task<object> StatusAsync(string gameId, string qrToken, CancellationToken ct)
+    {
+        var blank = await registry.VerifyAsync(qrToken, ct);
+        blank.RequireValid();
+        RequireSameGame(gameId, blank);
+        var status = await store.ExecuteAsync(async (tx, token) =>
+            await tx.Receipts.ExistsForBlankAsync(blank.BlankId, token) ? "accepted" :
+            await tx.Submissions.ExistsForBlankAsync(blank.BlankId, token) ? "processing" : "unregistered", ct);
+        return new { blank.BlankId, blank.GameId, blank.TeamId, blank.TaskId, blank.TaskNumber, status };
+    }
+
     public async Task<BlankBinding> ExecuteAsync(string gameId, string qrToken, CancellationToken ct)
     {
         var blank = await registry.VerifyAsync(qrToken, ct);

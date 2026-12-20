@@ -59,6 +59,6 @@ public sealed class ReviewWorklistReader(PostgresDatabase database) : IReviewWor
     {
         var view = CheckView.AsOf(snapshot, now);
         return new(view.Id, view.ReceiptId, view.GameId, view.TeamId, view.TaskId, view.TaskNumber,
-            view.Status, view.Verdict, view.Revision);
+            view.Status, view.Verdict, view.Revision, view.ImageVersion);
     }
 }

@@ -48,3 +48,7 @@ CREATE INDEX IF NOT EXISTS checks_due_assignments ON checks(assignment_until,arr
 CREATE INDEX IF NOT EXISTS checks_recent_actor ON checks(game_id,last_verdict_actor,last_verdict_at DESC);
 CREATE INDEX IF NOT EXISTS checks_team_task ON checks(game_id,subject_team,subject_task);
 CREATE INDEX IF NOT EXISTS appeals_check ON appeals(check_id);
+
+CREATE TABLE IF NOT EXISTS monitoring_baselines (
+    profile TEXT NOT NULL, metric TEXT NOT NULL, baseline TEXT NOT NULL,
+    PRIMARY KEY (profile, metric));
