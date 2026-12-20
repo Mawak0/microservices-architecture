@@ -50,7 +50,14 @@ internal static class Composition
             objects=new S3Objects(client,"answer-images"); services.AddSingleton(objects);
             services.AddSingleton<S3ImageStorage>();
             services.AddSingleton<IImageStorage>(provider => provider.GetRequiredService<S3ImageStorage>());
-            services.AddSingleton<IImageReader>(provider => provider.GetRequiredService<S3ImageStorage>());
+            var endpoint = builder.Configuration["ImageCache:Redis"];
+            if (!string.IsNullOrWhiteSpace(endpoint))
+                services.AddSingleton<ISharedImages>(_ => new RedisImages(endpoint));
+            var capacity = Math.Clamp(builder.Configuration.GetValue("ImageCache:LocalMiB", 32), 0, 512) * 1024L * 1024;
+            var ttl = TimeSpan.FromMinutes(Math.Clamp(builder.Configuration.GetValue("ImageCache:TtlMinutes", 60), 1, 1440));
+            services.AddSingleton(sp => new CachedImageReader(sp.GetRequiredService<S3ImageStorage>(),
+                sp.GetService<ISharedImages>(), capacity, ttl));
+            services.AddSingleton<IImageReader>(sp => sp.GetRequiredService<CachedImageReader>());
         }
         AddDependency<IRetakeAuthorization>("Review", client => new HttpRetakeAuthorization(client));
         services.AddSingleton<RetakeUpload>();

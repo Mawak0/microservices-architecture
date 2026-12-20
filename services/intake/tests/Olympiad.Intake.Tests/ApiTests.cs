@@ -79,6 +79,9 @@ public sealed class ApiTests
         Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
         var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         app.Backend.RetakeReceipt = id;
+        using var warmed = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image", token: "checker");
+        Assert.Equal(HttpStatusCode.OK, warmed.StatusCode);
+        Assert.True(warmed.Headers.CacheControl?.NoStore);
         app.Backend.RetakeApproved = true;
         var scanned = JsonSerializer.SerializeToElement(app.Blank(pixels: 310));
         var upload = new { checkId = "check", retakeId = "request", qrToken = "registered",
@@ -495,6 +498,9 @@ public sealed class ApiTests
         using var replacement = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image/versions/2", token: "checker");
         Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
         Assert.Equal(HttpStatusCode.OK, replacement.StatusCode);
+        using var current = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image", token: "checker");
+        Assert.Equal(await replacement.Content.ReadAsByteArrayAsync(), await current.Content.ReadAsByteArrayAsync());
+        Assert.Equal(await warmed.Content.ReadAsByteArrayAsync(), await initial.Content.ReadAsByteArrayAsync());
         Assert.NotEqual(await initial.Content.ReadAsByteArrayAsync(), await replacement.Content.ReadAsByteArrayAsync());
         await Error(await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image/versions/3", token: "checker"), 404, "NOT_FOUND");
     }
