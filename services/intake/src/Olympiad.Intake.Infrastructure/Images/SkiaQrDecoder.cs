@@ -8,8 +8,10 @@ namespace Olympiad.Intake.Infrastructure.Images;
 
 public sealed class SkiaQrDecoder : IImageQrDecoder
 {
+    private static readonly System.Diagnostics.ActivitySource Operations = new("Olympiad.Operations");
     public string Decode(ReadOnlyMemory<byte> image, string mediaType)
     {
+        using var sample = Operations.StartActivity("qr.decode");
         using var stream = new SKMemoryStream(image.ToArray());
         using var codec = SKCodec.Create(stream);
         if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0 ||
@@ -27,6 +29,8 @@ public sealed class SkiaQrDecoder : IImageQrDecoder
             Options = new DecodingOptions { TryHarder = true, PossibleFormats = [BarcodeFormat.QR_CODE] }
         };
         var results = reader.DecodeMultiple(source);
+        if (results is { Length: > 1 } || results is { Length: 1 } && string.IsNullOrWhiteSpace(results[0].Text))
+            throw new IntakeException(IntakeError.QrUnreadable, "Ambiguous or empty code.") { AmbiguousCode = true };
         if (results is not { Length: 1 } || string.IsNullOrWhiteSpace(results[0].Text))
             throw new IntakeException(IntakeError.QrUnreadable, "The image must contain exactly one readable QR code.");
         return results[0].Text;

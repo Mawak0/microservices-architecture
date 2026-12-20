@@ -29,7 +29,7 @@ async function call(service,path,method='GET',body,role='system',extra={}){
  const start=Date.now(); let r;
  do {
   r=await fetch(serviceUrls[service]+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(25000)});
-  if (service === 'intake' && method === 'POST' && path === '/receipts') break;
+  if (service === 'intake' && method === 'POST' && (path === '/receipts' || path === '/receipts/manual')) break;
   if(r.status!==202||!['Accepted','Running'].includes(r.headers.get('Operation-Status'))||Date.now()-start>30000)break;
   await r.arrayBuffer(); await new Promise(resolve=>setTimeout(resolve,100));
  }while(true);
@@ -60,7 +60,7 @@ async function route(req,res){
  }
  if(p==='/demo/game'&&req.method==='POST'){
   if(!['bonuses','domino','tic-tac-toe'].includes(b.system))return send(res,422,{message:'Выберите игру'});
-  const g={id:randomUUID(),teamId:randomUUID(),name:b.name||'Живая демонстрация',teamName:'Команда «Интеграл»',system:b.system,status:'running',tournamentId:randomUUID(),admissionVersion:1,lateSubmissionAllowed:false,submissionDeadline:new Date(Date.now()+86400000).toISOString(),appealDeadline:new Date(Date.now()+86400000).toISOString(),finishDeadline:new Date(Date.now()+86400000).toISOString(),tasks:[1,2,3].map((n)=>({id:randomUUID(),number:String(n),statement:`Вычислите ${n+1} + ${n+2}`,referenceAnswer:String(2*n+3)}))};
+  const g={id:randomUUID(),teamId:randomUUID(),name:b.name||'Живая демонстрация',teamName:'Команда «Интеграл»',system:b.system,status:'running',tournamentId:randomUUID(),admissionVersion:1,lateSubmissionAllowed:false,submissionDeadline:new Date(Date.now()+86400000).toISOString(),appealDeadline:new Date(Date.now()+86400000).toISOString(),finishDeadline:new Date(Date.now()+86400000).toISOString(),tasks:[1,2,3].map((n)=>({id:randomUUID(),number:String(n),multipleAnswersAllowed:n===3,checkerHint:n===3?"Подходит любое целое от 8 до 10.":null,statement:n===3?"Назовите целое число между 7 и 11":`Вычислите ${n+1} + ${n+2}`,referenceAnswer:String(2*n+3)}))};
   state.games.unshift(g);await save();await ok('intake','/intake-sessions/'+g.id,'PUT',{admissionVersion:1});await ok('review','/appeal-quotas/'+g.id,'PUT',{limit:2},'admin');return send(res,201,g);
  }
  if(p==='/demo/deadline'&&req.method==='POST'){

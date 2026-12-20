@@ -16,3 +16,7 @@ lease_until TEXT, worker_token TEXT, delivered INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS outbox_ready ON outbox(delivered,available_at,lease_until);
 CREATE INDEX IF NOT EXISTS receipts_game_search ON receipts(game_id,accepted_at DESC,id);
 CREATE INDEX IF NOT EXISTS receipts_team_task_search ON receipts(game_id,team_id,task_id);
+
+CREATE TABLE IF NOT EXISTS monitoring_baselines (
+    profile TEXT NOT NULL, metric TEXT NOT NULL, baseline TEXT NOT NULL,
+    PRIMARY KEY (profile, metric));

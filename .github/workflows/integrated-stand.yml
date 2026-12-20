@@ -24,8 +24,39 @@ jobs:
         working-directory: demo
       - name: Verify demonstration event persistence
         run: node --test demo/persistence.test.mjs
+      - name: Check probes during database outage and recovery
+        run: |
+          docker compose -f deploy/compose.yml --env-file deploy/.env stop postgres
+          for port in 19181 19182 19183; do
+            curl -fsS "http://127.0.0.1:$port/health/live"
+            for attempt in {1..20}; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/health/ready")
+              if [ "$code" = 503 ]; then break; fi
+              sleep 1
+            done
+            test "$code" = 503
+          done
+          docker compose -f deploy/compose.yml --env-file deploy/.env start postgres
+          for port in 19181 19182 19183; do
+            curl -fsS --retry 30 --retry-delay 1 "http://127.0.0.1:$port/health/ready"
+          done
+      - name: Verify storage degradation without closing durable intake
+        run: |
+          docker compose -f deploy/compose.yml --env-file deploy/.env stop s3
+          for port in 19181 19182; do
+            for attempt in {1..30}; do
+              report=$(curl -fsS -H 'Authorization: Bearer demo-admin' "http://127.0.0.1:$port/monitoring")
+              if jq -e '.storageFailures > 0 and .status.reason == "object-storage"' <<< "$report"; then break; fi
+              sleep 1
+            done
+            jq -e '.storageFailures > 0 and .status.reason == "object-storage"' <<< "$report"
+            curl -fsS "http://127.0.0.1:$port/health/ready" | jq -e '.ready and .state == "Degraded"'
+          done
+          docker compose -f deploy/compose.yml --env-file deploy/.env start s3
       - name: Exercise the three real services
-        run: node demo/smoke.mjs
+        run: |
+          node demo/smoke.mjs
+          node demo/quality-smoke.mjs
       - name: Record durable identities and objects
         run: node demo/restart-smoke.mjs before
       - name: Verify isolation
@@ -35,6 +66,17 @@ jobs:
           node demo/delivery-smoke.mjs prepare
           docker compose -f deploy/compose.yml --env-file deploy/.env stop review
           node demo/delivery-smoke.mjs submit
+      - name: Verify live and ready independently, then restore to empty volumes
+        run: |
+          curl -fsS http://127.0.0.1:19182/health/ready
+          generation=$(bash deploy/recovery.sh backup --protect)
+          bash deploy/recovery.sh restore "$generation" --test
+          archive=".demo-data/backups/$generation/objects.tar"
+          cp "$archive" "$archive.good"
+          printf x >> "$archive"
+          if bash deploy/recovery.sh verify "$generation"; then exit 1; fi
+          mv "$archive.good" "$archive"
+          bash deploy/recovery.sh verify "$generation"
       - name: Restart services, PostgreSQL and S3
         run: |
           docker compose -f deploy/compose.yml --env-file deploy/.env stop
