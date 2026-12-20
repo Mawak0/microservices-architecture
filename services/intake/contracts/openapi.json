@@ -408,6 +408,28 @@
           }
         ]
       }
+    },
+    "/monitoring/images": {
+      "get": {
+        "operationId": "imageCacheMetrics",
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Счётчики чтения снимков с момента запуска Intake"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "409": {
+            "description": "Конфликт состояния"
+          },
+          "422": {
+            "description": "Ошибка проверки запроса"
+          }
+        }
+      }
     }
   },
   "components": {
