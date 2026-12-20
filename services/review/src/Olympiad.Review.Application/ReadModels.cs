@@ -16,7 +16,10 @@ public sealed record CheckView(string Id, string ReceiptId, string BlankId, stri
     }
 
     public static CheckView From(AnswerCheck c) => new(c.Id, c.Receipt.Id, c.Receipt.BlankId,
-        c.Receipt.GameId, c.Receipt.AdmissionVersion, c.Receipt.TeamId, c.Receipt.ImageRef,
+        c.Receipt.GameId, c.Receipt.AdmissionVersion, c.Receipt.TeamId,
+        // Existing receipts may still point to Intake's mutable latest image.
+        c.Receipt.ImageRef == $"/receipts/{c.Receipt.Id}/image"
+            ? $"{c.Receipt.ImageRef}/versions/{c.Receipt.ImageVersion}" : c.Receipt.ImageRef,
         c.Receipt.TaskId, c.Receipt.TaskNumber, c.ReferenceAnswer, c.Stage switch
         {
             CheckStage.Pending => "pending",
