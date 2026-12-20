@@ -23,6 +23,18 @@ namespace Olympiad.Intake.Tests;
 public sealed class ApiTests
 {
     [Fact]
+    public async Task OnlyAdministratorSeesImageCacheMetrics()
+    {
+        await using var app = new ApiFixture();
+        using var client = app.CreateClient();
+        using var forbidden = await app.Send(client, HttpMethod.Get, "/monitoring/images", token: "checker");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var allowed = await app.Send(client, HttpMethod.Get, "/monitoring/images", token: "admin");
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.DoesNotContain("receiptId", await allowed.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task ManualIntakeRequiresUnambiguousBlankAndConflictsWithNormalDuplicate()
     {
         await using var app = new ApiFixture(workflows: true);
@@ -79,9 +91,6 @@ public sealed class ApiTests
         Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
         var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
         app.Backend.RetakeReceipt = id;
-        using var warmed = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image", token: "checker");
-        Assert.Equal(HttpStatusCode.OK, warmed.StatusCode);
-        Assert.True(warmed.Headers.CacheControl?.NoStore);
         app.Backend.RetakeApproved = true;
         var scanned = JsonSerializer.SerializeToElement(app.Blank(pixels: 310));
         var upload = new { checkId = "check", retakeId = "request", qrToken = "registered",
@@ -456,6 +465,9 @@ public sealed class ApiTests
         var id = receipt.GetProperty("id").GetString()!;
         var path = $"/receipts/{id}/retakes";
         app.Backend.RetakeReceipt = id;
+        using var warmed = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image", token: "checker");
+        Assert.Equal(HttpStatusCode.OK, warmed.StatusCode);
+        Assert.True(warmed.Headers.CacheControl?.NoStore);
 
         object Payload(string expected = "registered", string actual = "registered", bool legible = true, string request = "request")
         {
