@@ -1,12 +1,13 @@
 using Olympiad.Review.Application;
 namespace Olympiad.Review.Api;
-internal sealed class BackgroundCompletion(CompletionRefresh refresh, ILogger<BackgroundCompletion> logger)
+internal sealed class BackgroundCompletion(CompletionRefresh refresh, ILogger<BackgroundCompletion> logger, Action<string>? pulse = null)
     : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
+            pulse?.Invoke(nameof(BackgroundCompletion));
             try
             {
                 var result = await refresh.Execute(stoppingToken);

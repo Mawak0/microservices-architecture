@@ -10,8 +10,9 @@ public sealed class RecordVerdict(ITransactions transactions, IClock clock)
         var now = await clock.Now(cancellationToken);
         return await transactions.Run(identity, s =>
         {
-            var check = s.Check(id); check.Record(verdict, identity.ActorId, token, now);
-            s.Checks.Save(check); OutgoingEvents.Verdict(s.Events, check, "VerdictIssued", now);
+            var check = s.Check(id); var repeated = check.RecheckReason != null;
+            check.Record(verdict, identity.ActorId, token, now);
+            s.Checks.Save(check); OutgoingEvents.Verdict(s.Events, check, repeated ? "VerdictCorrected" : "VerdictIssued", now);
             return new Outcome<CheckView>(CheckView.From(check));
         }, cancellationToken);
     }

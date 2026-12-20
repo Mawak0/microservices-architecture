@@ -2,12 +2,13 @@ using Olympiad.Intake.Application;
 
 namespace Olympiad.Intake.Api;
 
-internal sealed class OutboxWorker(DeliverPendingEvent delivery, ILogger<OutboxWorker> logger) : BackgroundService
+internal sealed class OutboxWorker(DeliverPendingEvent delivery, ILogger<OutboxWorker> logger, Action<string>? pulse = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
+            pulse?.Invoke(nameof(OutboxWorker));
             try { if (await delivery.ExecuteAsync(ct)) continue; }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception exception) { logger.LogWarning(exception, "Outbox publication will be retried."); }
@@ -16,12 +17,13 @@ internal sealed class OutboxWorker(DeliverPendingEvent delivery, ILogger<OutboxW
     }
 }
 
-internal sealed class SubmissionRecoveryWorker(RecoverPendingSubmission recovery, ILogger<SubmissionRecoveryWorker> logger) : BackgroundService
+internal sealed class SubmissionRecoveryWorker(RecoverPendingSubmission recovery, ILogger<SubmissionRecoveryWorker> logger, Action<string>? pulse = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
+            pulse?.Invoke(nameof(SubmissionRecoveryWorker));
             try { if (await recovery.ExecuteAsync(ct)) continue; }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception exception) { logger.LogWarning(exception, "Interrupted verified image upload will be retried."); }

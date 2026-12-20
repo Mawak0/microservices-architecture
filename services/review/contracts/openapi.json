@@ -131,13 +131,21 @@
           {
             "in": "query",
             "name": "limit",
-            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 30 }
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 30
+            }
           },
           {
             "in": "query",
             "name": "cursor",
             "description": "Строка с неотрицательным целым числом в пределах Int64. Для первой страницы опустите параметр.",
-            "schema": { "type": "string", "pattern": "^[0-9]+$" }
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
           }
         ],
         "responses": {
@@ -160,7 +168,10 @@
                       }
                     },
                     "nextCursor": {
-                      "type": ["string", "null"],
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "pattern": "^[0-9]+$"
                     }
                   }
@@ -802,18 +813,272 @@
           "in": "path",
           "name": "id",
           "required": true,
-          "schema": { "type": "string" }
+          "schema": {
+            "type": "string"
+          }
         }
       ],
       "get": {
         "operationId": "getAppeal",
         "summary": "Прочитать апелляцию с исходным снимком и вердиктом",
         "description": "Доступ проверяющему, администратору и интеграционной идентичности. Истёкшее назначение возвращается в очередь без изменения вердикта или квоты.",
-        "x-roles": ["admin", "checker", "integration"],
+        "x-roles": [
+          "admin",
+          "checker",
+          "integration"
+        ],
         "responses": {
-          "200": { "$ref": "#/components/responses/Appeal" },
-          "default": { "$ref": "#/components/responses/Error" }
+          "200": {
+            "$ref": "#/components/responses/Appeal"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
         }
+      }
+    },
+    "/health/live": {
+      "get": {
+        "operationId": "processLiveness",
+        "summary": "Процесс отвечает",
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Процесс отвечает"
+          }
+        },
+        "security": []
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "serviceReadiness",
+        "summary": "Сервис готов принимать запросы",
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Сервис готов принимать запросы"
+          },
+          "503": {
+            "description": "Не закончена инициализация или нарушена критическая проверка"
+          }
+        },
+        "security": []
+      }
+    },
+    "/monitoring": {
+      "get": {
+        "operationId": "monitoringReport",
+        "summary": "Метрики, контрольные границы и состояние зависимостей",
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Метрики, контрольные границы и состояние зависимостей"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          }
+        }
+      }
+    },
+    "/checks/{id}/guide": {
+      "get": {
+        "operationId": "taskGuide",
+        "summary": "Условие и указания для жюри",
+        "x-roles": [
+          "checker",
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Условие и указания для жюри",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "taskId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "statement": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "checkerHint": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "multipleAnswersAllowed": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "required": true,
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
+    },
+    "/rechecks": {
+      "get": {
+        "operationId": "previewRechecks",
+        "summary": "Предварительный отбор дел",
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Предварительный отбор дел",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "selection",
+                    "count",
+                    "blocked",
+                    "inProgress"
+                  ],
+                  "properties": {
+                    "selection": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "blocked": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "inProgress": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "422": {
+            "description": "Неверные параметры"
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "gameId",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "taskId",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "startRechecks",
+        "summary": "Вернуть выбранные работы в очередь жюри",
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Вернуть выбранные работы в очередь жюри"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "409": {
+            "description": "Конфликт данных или ключа операции"
+          },
+          "422": {
+            "description": "Неверные параметры"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "gameId",
+                  "taskId",
+                  "selection",
+                  "reason"
+                ],
+                "properties": {
+                  "gameId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "taskId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "selection": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "required": true,
+            "name": "Idempotency-Key",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     }
   },
@@ -1053,6 +1318,12 @@
           },
           "lease": {
             "$ref": "#/components/schemas/AssignmentLease"
+          },
+          "recheckReason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

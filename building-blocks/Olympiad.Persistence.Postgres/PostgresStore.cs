@@ -6,6 +6,7 @@ namespace Olympiad.Persistence.Postgres;
 /// <summary>Infrastructure-only local transactions. Callbacks must not perform external effects.</summary>
 public sealed class PostgresStore
 {
+    private static readonly System.Diagnostics.ActivitySource Operations = new("Olympiad.Operations");
     private readonly string connectionString;
     public PostgresStore(string connectionString)
     {
@@ -41,6 +42,7 @@ public sealed class PostgresStore
     }
     public async Task<T> RunAsync<T>(Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<T>> action, CancellationToken ct)
     {
+        using var sample = Operations.StartActivity("postgres.async");
         for (var attempt = 0; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
@@ -58,6 +60,7 @@ public sealed class PostgresStore
     }
     public T Run<T>(Func<NpgsqlConnection, NpgsqlTransaction, T> action, CancellationToken ct)
     {
+        using var sample = Operations.StartActivity("postgres.sync");
         for (var attempt = 0; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
