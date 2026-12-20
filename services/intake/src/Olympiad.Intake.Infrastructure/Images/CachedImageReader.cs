@@ -85,40 +85,49 @@ public sealed class CachedImageReader : IImageReader, IDisposable
 
     private async Task LoadAsync(string key, ImageReference image, TaskCompletionSource<byte[]> pending)
     {
-        try
+        byte[] bytes;
+        try { bytes = await ReadCoreAsync(key, image); }
+        catch (Exception ex)
         {
-            if (local.TryGetValue(key, out byte[]? hit) && hit != null)
-            {
-                Interlocked.Increment(ref localHits);
-                pending.SetResult(hit);
-                return;
-            }
-
-            var bytes = await FromRedisAsync(key, image);
-            if (bytes is null)
-            {
-                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(35));
-                await downloads.WaitAsync(limit.Token);
-                try
-                {
-                    Interlocked.Increment(ref storageReads);
-                    bytes = await storage.ReadAsync(image, limit.Token);
-                }
-                finally { downloads.Release(); }
-                // S3ImageStorage verifies length and digest before returning.
-                if (Available)
-                {
-                    try { await shared!.PutAsync(key, bytes, lifetime).WaitAsync(TimeSpan.FromMilliseconds(650)); }
-                    catch (Exception ex) when (CacheFailure(ex)) { PauseRedis(); }
-                }
-            }
-            if (bytes.LongLength <= capacity)
-                local.Set(key, bytes, new MemoryCacheEntryOptions().SetSize(bytes.Length)
-                    .SetAbsoluteExpiration(lifetime < TimeSpan.FromMinutes(2) ? lifetime : TimeSpan.FromMinutes(2)));
-            pending.SetResult(bytes);
+            loading.TryRemove(key, out _);
+            pending.SetException(ex);
+            return;
         }
-        catch (Exception ex) { pending.TrySetException(ex); }
-        finally { loading.TryRemove(key, out _); }
+        // Unregister before waking readers. A retry must never join a completed operation.
+        loading.TryRemove(key, out _);
+        pending.SetResult(bytes);
+    }
+
+    private async Task<byte[]> ReadCoreAsync(string key, ImageReference image)
+    {
+        if (local.TryGetValue(key, out byte[]? hit) && hit != null)
+        {
+            Interlocked.Increment(ref localHits);
+            return hit;
+        }
+
+        var bytes = await FromRedisAsync(key, image);
+        if (bytes is null)
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+            await downloads.WaitAsync(limit.Token);
+            try
+            {
+                Interlocked.Increment(ref storageReads);
+                bytes = await storage.ReadAsync(image, limit.Token);
+            }
+            finally { downloads.Release(); }
+            // S3ImageStorage verifies length and digest before returning.
+            if (Available)
+            {
+                try { await shared!.PutAsync(key, bytes, lifetime).WaitAsync(TimeSpan.FromMilliseconds(650)); }
+                catch (Exception ex) when (CacheFailure(ex)) { PauseRedis(); }
+            }
+        }
+        if (bytes.LongLength <= capacity)
+            local.Set(key, bytes, new MemoryCacheEntryOptions().SetSize(bytes.Length)
+                .SetAbsoluteExpiration(lifetime < TimeSpan.FromMinutes(2) ? lifetime : TimeSpan.FromMinutes(2)));
+        return bytes;
     }
 
     private async Task<byte[]?> FromRedisAsync(string key, ImageReference image)

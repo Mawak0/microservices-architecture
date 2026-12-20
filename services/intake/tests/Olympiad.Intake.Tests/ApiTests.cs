@@ -23,6 +23,18 @@ namespace Olympiad.Intake.Tests;
 public sealed class ApiTests
 {
     [Fact]
+    public async Task OnlyAdministratorSeesImageCacheMetrics()
+    {
+        await using var app = new ApiFixture();
+        using var client = app.CreateClient();
+        using var forbidden = await app.Send(client, HttpMethod.Get, "/monitoring/images", token: "checker");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var allowed = await app.Send(client, HttpMethod.Get, "/monitoring/images", token: "admin");
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.DoesNotContain("receiptId", await allowed.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task ManualIntakeRequiresUnambiguousBlankAndConflictsWithNormalDuplicate()
     {
         await using var app = new ApiFixture(workflows: true);
