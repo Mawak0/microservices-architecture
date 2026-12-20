@@ -56,6 +56,9 @@ const nextRetakeWork = async () => {
   return work?.id ? work : null;
 };
 const firstWork = await until(nextRetakeWork);
+const latestImage = '/receipts/' + accepted.id + '/image';
+assert.equal(firstWork.imageRef, latestImage + '/versions/1');
+assert.deepEqual(await api('intake', latestImage, 'GET', undefined, 'checker'), Buffer.from(original, 'base64'));
 const ticket = await api('review', '/checks/' + firstWork.id + '/retakes', 'POST', { revision: 0 },
   'checker', firstWork.lease.token);
 assert.equal(ticket.receiptId, accepted.id);
@@ -69,6 +72,8 @@ assert.equal(changedPhoto.acceptedAt, accepted.acceptedAt);
 const newWork = await until(nextRetakeWork);
 assert.equal(newWork.id, firstWork.id);
 assert.equal(newWork.imageVersion, 2);
+assert.equal(newWork.imageRef, latestImage + '/versions/2');
+assert.deepEqual(await api('intake', latestImage, 'GET', undefined, 'checker'), Buffer.from(replacement, 'base64'));
 assert.deepEqual(await api('intake', newWork.imageRef, 'GET', undefined, 'checker'), Buffer.from(replacement, 'base64'));
 assert.deepEqual(await api('intake', firstWork.imageRef, 'GET', undefined, 'checker'), Buffer.from(original, 'base64'));
 pass('Пересъёмка сохранила исходный ответ и вернула на проверку новую версию снимка');
