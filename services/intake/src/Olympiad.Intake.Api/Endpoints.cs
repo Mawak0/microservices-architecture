@@ -75,6 +75,7 @@ internal static class Endpoints
             .WithMetadata(new RequiredRoles("observer", "checker", "integration"));
         app.MapGet("/receipts/{id}/image", async (string id, HttpContext context, GetImage useCase) =>
         {
+            context.Response.Headers.CacheControl = "private, no-store";
             var image = await useCase.ExecuteAsync(id, context.RequestAborted);
             return Results.File(image.Bytes, image.ContentType);
         }).WithMetadata(new RequiredRoles("observer", "checker", "integration"));
