@@ -34,3 +34,7 @@ fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(actor_id,operation,
 CREATE TABLE IF NOT EXISTS outbox (
 event_id TEXT PRIMARY KEY, message TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY
 );
+
+CREATE TABLE IF NOT EXISTS monitoring_baselines (
+    profile TEXT NOT NULL, metric TEXT NOT NULL, baseline TEXT NOT NULL,
+    PRIMARY KEY (profile, metric));

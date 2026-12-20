@@ -6,7 +6,7 @@ internal sealed class IdentityMiddleware(RequestDelegate next)
 {
     public async Task InvokeAsync(HttpContext context, IIdentityGateway identities)
     {
-        if (context.Request.Path == "/health") { await next(context); return; }
+        if (context.Request.Path == "/health" || context.Request.Path == "/health/live" || context.Request.Path == "/health/ready") { await next(context); return; }
         var header = context.Request.Headers.Authorization.ToString();
         if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) throw new UnauthenticatedException();
         var actor = await identities.ResolveAsync(header[7..].Trim(), context.RequestAborted) ?? throw new UnauthenticatedException();

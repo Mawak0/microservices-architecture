@@ -23,6 +23,41 @@ namespace Olympiad.Intake.Tests;
 public sealed class ApiTests
 {
     [Fact]
+    public async Task ManualIntakeRequiresUnambiguousBlankAndConflictsWithNormalDuplicate()
+    {
+        await using var app = new ApiFixture(workflows: true);
+        using var client = app.CreateClient();
+        using var live = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        await app.Send(client, HttpMethod.Put, "/intake-sessions/game", new { admissionVersion = 1 });
+        using var bitmap = new SKBitmap(200, 200);
+        bitmap.Erase(SKColors.White);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var bytes = image.Encode(SKEncodedImageFormat.Png, 100);
+        var body = new { gameId = "game", teamId = "team", taskId = "task", blankId = "blank",
+            imageBase64 = Convert.ToBase64String(bytes.ToArray()), imageMediaType = "image/png", legibilityConfirmed = true };
+        const string path = "/receipts/manual";
+        using var forbidden = await app.Send(client, HttpMethod.Post, path, body, "checker", "role");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var invalid = await app.Send(client, HttpMethod.Post, path, body with { imageBase64 = "" }, "observer", "empty");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+        Task<HttpResponseMessage> Submit(string route, object request, string key) =>
+            Olympiad.Testing.DurableHttp.Settled(() => app.Send(client, HttpMethod.Post, route, request, "observer", key));
+        using var wrong = await Submit(path, body with { gameId = "other" }, "wrong");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, wrong.StatusCode);
+        var readable = JsonSerializer.SerializeToElement(app.Blank()).GetProperty("imageBase64").GetString()!;
+        using var code = await Submit(path, body with { imageBase64 = readable }, "readable");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, code.StatusCode);
+        using var accepted = await Submit(path, body, "manual");
+        Assert.True(accepted.IsSuccessStatusCode, await accepted.Content.ReadAsStringAsync());
+        using var replay = await Submit(path, body, "manual");
+        Assert.Equal((await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString(),
+            (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString());
+        using var duplicate = await Submit("/receipts", app.Blank(), "normal");
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+    }
+
+    [Fact]
     public async Task UploadReceiptIsReadableAndReplaysWhileRecognitionIsBlocked()
     {
         using var decoder = new BlockingQrDecoder();
@@ -419,7 +454,7 @@ public sealed class ApiTests
                 "/auth/introspect" => Identity(body.GetProperty("token").GetString()!),
                 "/games/game" => new { id = "game", admissionVersion = Version, status = "running", submissionDeadline = Deadline, lateSubmissionAllowed = Late },
                 "/teams/team" => new { id = "team", gameId = "game", admitted = true },
-                "/blank-verifications" => new { id = "blank", gameId = "game", teamId = "team", taskId = "task", taskNumber = "1" },
+                "/blanks/blank" or "/blank-verifications" => new { id = "blank", gameId = "game", teamId = "team", taskId = "task", taskNumber = "1" },
                 "/images" => new { imageRef = "protected://answer" },
                 "/events" => new { },
                 _ => throw new InvalidOperationException("Unexpected dependency request: " + path)
