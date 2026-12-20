@@ -13,13 +13,14 @@ using Olympiad.Workflows.Domain;
 
 namespace Olympiad.Workflows.Infrastructure;
 
-public sealed class ProcessWorker(Coordinator coordinator,IEnumerable<IProcessProbe> probes,IHostApplicationLifetime lifetime,ILogger<ProcessWorker> logger) : BackgroundService
+public sealed class ProcessWorker(Coordinator coordinator,IEnumerable<IProcessProbe> probes,IHostApplicationLifetime lifetime,ILogger<ProcessWorker> logger, Action<string>? pulse = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         while(!lifetime.ApplicationStarted.IsCancellationRequested) await Task.Delay(50,ct);
         while(!ct.IsCancellationRequested)
         {
+            pulse?.Invoke(nameof(ProcessWorker));
             try
             {
                 foreach (var probe in probes)

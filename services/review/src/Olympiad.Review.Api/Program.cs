@@ -1,3 +1,4 @@
+using Olympiad.Monitoring;
 using Olympiad.Review.Api;
 using Olympiad.Review.Application;
 using Olympiad.Review.Domain;
@@ -48,6 +49,7 @@ if (leaseSeconds <= 0) throw new InvalidOperationException("Runtime:LeaseSeconds
 builder.Services.AddSingleton(new LeaseSettings(TimeSpan.FromSeconds(leaseSeconds)));
 builder.Services.AddSingleton<AppealEligibility>();
 builder.Services.AddSingleton<CheckQueries>();
+builder.Services.AddSingleton<Rechecks>();
 builder.Services.AddSingleton<ReceiveReceipt>();
 builder.Services.AddSingleton<CheckAssignments>();
 builder.Services.AddSingleton<RecordVerdict>();
@@ -63,12 +65,15 @@ builder.Services.AddSingleton<OutboxDispatcher>();
 builder.Services.AddSingleton<IOutboxDelivery>(sp => sp.GetRequiredService<OutboxDispatcher>());
 builder.Services.AddHostedService<BackgroundPublication>();
 builder.AddReviewWorkflows();
+builder.AddMonitoring("review", builder.Configuration.GetValue("Workflows:Enabled", true));
 var app = builder.Build();
 app.UseRouting();
+app.UseMonitoring();
 app.UseMiddleware<RequestMiddleware>();
 if(app.Services.GetService<IProcessStore>() is not null) await app.UseWorkflowsAsync();
 app.MapGet("/health", () => Results.Json(new { service = "review", healthy = true }));
 CheckEndpoints.Map(app); AppealEndpoints.Map(app); CompletionEndpoints.Map(app);
+app.MapGet("/monitoring", (RuntimeMonitor monitor) => Results.Json(monitor.Report())).WithMetadata(new Roles("admin"));
 app.Run();
 
 // Allows integration tests to exercise the real composition in the test process.
