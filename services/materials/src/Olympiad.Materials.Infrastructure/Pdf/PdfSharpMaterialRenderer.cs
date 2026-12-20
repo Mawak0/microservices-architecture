@@ -10,8 +10,10 @@ namespace Olympiad.Materials.Infrastructure.Pdf;
 /// <summary>Renders a closed, public projection. No game-specific branches or task-catalog access.</summary>
 public sealed class PdfSharpMaterialRenderer : IPdfRenderer
 {
+    private static readonly System.Diagnostics.ActivitySource Operations = new("Olympiad.Operations");
     public Task<byte[]> RenderAsync(PrintSnapshot snapshot, CancellationToken cancellationToken)
     {
+        using var sample = Operations.StartActivity("pdf.render");
         using var document = new PdfDocument();
         document.Info.Title = "Olympiad — материалы игры";
         document.Info.Creator = "Olympiad Materials";

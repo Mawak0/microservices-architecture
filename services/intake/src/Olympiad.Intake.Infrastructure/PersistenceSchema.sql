@@ -40,3 +40,7 @@ CREATE TABLE IF NOT EXISTS retake_decisions(
 INSERT INTO retake_decisions(request_id,receipt_id,base_version,cancelled)
 SELECT request_id,receipt_id,version-1,false FROM receipt_images WHERE request_id IS NOT NULL
 ON CONFLICT(request_id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS monitoring_baselines (
+    profile TEXT NOT NULL, metric TEXT NOT NULL, baseline TEXT NOT NULL,
+    PRIMARY KEY (profile, metric));
