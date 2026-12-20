@@ -13,6 +13,7 @@ internal static class WorkflowConfiguration
         if(!builder.Configuration.GetValue("Workflows:Enabled",true)) return;
         builder.Services.AddWorkflows(builder.Configuration["Storage:ConnectionString"]!,new()
         {
+            RunInBackground = path => path == "/rechecks",
             CaptureActor=c=> { var actor=(AuthenticatedActor)c.Items["actor"]!; return ActorSnapshots.Capture(actor.Id,actor.Roles); },
             RestoreActor=(c,json)=> { var saved=ActorSnapshots.Read(json); c.Items["actor"]=new AuthenticatedActor(saved.Id,saved.Roles); },
             Track=(method,path)=>method is "POST" or "PUT" or "PATCH" or "DELETE" && !path.StartsWith("/integrations/",StringComparison.Ordinal),

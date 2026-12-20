@@ -35,3 +35,13 @@ it('binds nested actions and files to the authorized game on the server', async 
   expect(read).toHaveBeenCalledWith('receipts/photo');
   expect(await authorize('print-jobs', { service: 'materials', rest: ['job', 'artifact'] }, async () => ({ gameId }))).toBe(true);
 });
+
+it('binds damaged blanks, duplicate checks and rechecks to the current game', async () => {
+  for (const id of ['manual', 'status']) {
+    const route = { service: 'intake', method: 'POST', rest: [id] };
+    expect(await authorize('receipts', { ...route, body: { gameId } })).toBe(true);
+    expect(await authorize('receipts', { ...route, body: { gameId: 'other' } })).toBe(false);
+  }
+  expect(await authorize('rechecks', { method: 'POST', body: { gameId: 'other' } })).toBe(false);
+  expect(await authorize('rechecks', { query: '?gameId=current&taskId=1' })).toBe(true);
+});

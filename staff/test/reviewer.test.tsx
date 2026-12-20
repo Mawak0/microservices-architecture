@@ -23,6 +23,9 @@ function context(online = true) {
   const assigned = new Map<string, Check>();
   const api = {
     read: vi.fn(async (_, path: string) => {
+      if (path === '/checks/check-7') return check(7, 'checked');
+      if (path.endsWith('/guide')) return { multipleAnswersAllowed: true, statement: 'Вычислите сумму' };
+      if (path.startsWith('/rechecks?')) return { count: 2, selection: 'snapshot', blocked: 0, inProgress: 0 };
       if (path.startsWith('/review-queues')) return { answers: 3, appeals: 1 };
       if (path.startsWith('/checks/activity')) return { assignments: [...assigned.values()], decisions: [check(7, 'checked')], nextOffset: null };
       if (path.startsWith('/checks/search')) return page([check(3, 'checked')]);
@@ -143,7 +146,7 @@ it('uses the current revision for a self-correction even while offline', async (
   expect(screen.getByText('Счётчики могут быть устаревшими.')).toBeDefined();
   fireEvent.click(await screen.findByText('Изменить на «Верно»'));
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/checks/check-7/self-correction',
-    body: { revision: 1, verdict: 'correct' } });
+    body: { revision: 1, imageVersion: 2, verdict: 'correct' } });
   expect(queue.flush).not.toHaveBeenCalled();
 });
 
@@ -415,4 +418,33 @@ it('restores the still-live assignment when a rejected local command was removed
   stored = [];
   await screen.findByAltText('Бланк задачи 1', {}, { timeout: 3000 });
   expect(queue.enqueue).toHaveBeenCalledTimes(1);
+});
+
+it('opens the guide and the last photo without taking a new assignment', async () => {
+  const { props, api, queue } = context();
+  render(<Checker {...props}/>);
+  fireEvent.click(await screen.findByText('Взять следующую карточку'));
+  await screen.findByText(/Допустимы другие решения/);
+  fireEvent.click(screen.getByText('Условие задачи'));
+  expect(screen.getByText('Вычислите сумму')).toBeDefined();
+  const claims = api.command.mock.calls.length;
+  fireEvent.click(screen.getByText('Предыдущий бланк'));
+  await screen.findByAltText('Снимок из истории');
+  fireEvent.keyDown(window, { key: '1' });
+  expect(queue.enqueue).not.toHaveBeenCalled();
+  expect(api.command.mock.calls.length).toBe(claims);
+  fireEvent.click(screen.getByText('Закрыть просмотр'));
+  expect(screen.getByText('Задача 1')).toBeDefined();
+});
+
+it('binds the confirmed recheck to the preview and reason', async () => {
+  const { props, queue } = context();
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  render(<Administration {...props}/>);
+  fireEvent.change(screen.getByLabelText('Задача для перепроверки'), { target: { value: 'task' } });
+  fireEvent.change(await screen.findByLabelText('Причина для жюри'), { target: { value: 'Второе решение' } });
+  fireEvent.click(screen.getByText('Подтвердить перепроверку'));
+  await waitFor(() => expect(queue.enqueue).toHaveBeenCalled());
+  expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/rechecks',
+    body: { gameId: 'g', taskId: 'task', selection: 'snapshot', reason: 'Второе решение' } });
 });

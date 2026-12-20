@@ -12,7 +12,7 @@ internal static class RetakeEndpoints
         {
             var body = await Transport.Body<SelfCorrection>(c);
             return Transport.Reply(await handler.Execute(await Transport.Identity(c), id, body.Revision,
-                Verdicts.Parse(body.Verdict), c.RequestAborted));
+                Verdicts.Parse(body.Verdict), c.RequestAborted, body.ImageVersion));
         }).WithMetadata(new Roles("checker"));
 
         app.MapPost("/checks/{id}/retakes", async (string id, HttpContext c, RetakeActions handler) =>
@@ -60,7 +60,7 @@ internal static class RetakeEndpoints
             return Transport.Reply(await handler.Apply(await Transport.Identity(c), message.Data, c.RequestAborted));
         }).WithMetadata(new Roles("integration"));
     }
-    private sealed record SelfCorrection { public required int Revision { get; init; } public required string Verdict { get; init; } }
+    private sealed record SelfCorrection { public int? ImageVersion { get; init; } public required int Revision { get; init; } public required string Verdict { get; init; } }
     private sealed record RetakeRequest
     {
         public required int Revision { get; init; }

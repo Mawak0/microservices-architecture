@@ -57,6 +57,7 @@ services:
       demo: { condition: service_started }
     ports: ['127.0.0.1:19181:8080']
     environment:
+      Monitoring__Profile: ${MONITORING_PROFILE:-default}
       Storage__ConnectionString: 'Host=postgres;Database=materials;Username=materials;Password=${MATERIALS_DATABASE_PASSWORD:?Set MATERIALS_DATABASE_PASSWORD}'
       Dependencies__BaseUrl: http://demo:19180
       Dependencies__TemplatesBaseUrl: http://demo:19180
@@ -80,6 +81,7 @@ services:
       demo: { condition: service_started }
     ports: ['127.0.0.1:19182:8080']
     environment:
+      Monitoring__Profile: ${MONITORING_PROFILE:-default}
       Storage__ConnectionString: 'Host=postgres;Database=intake;Username=intake;Password=${INTAKE_DATABASE_PASSWORD:?Set INTAKE_DATABASE_PASSWORD}'
       Dependencies__BaseUrl: http://demo:19180
       Dependencies__TemplatesBaseUrl: http://demo:19180
@@ -103,6 +105,7 @@ services:
       demo: { condition: service_started }
     ports: ['127.0.0.1:19183:8080']
     environment:
+      Monitoring__Profile: ${MONITORING_PROFILE:-default}
       Storage__ConnectionString: 'Host=postgres;Database=review;Username=review;Password=${REVIEW_DATABASE_PASSWORD:?Set REVIEW_DATABASE_PASSWORD}'
       Dependencies__BaseUrl: http://demo:19180
       Dependencies__TemplatesBaseUrl: http://demo:19180

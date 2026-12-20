@@ -58,6 +58,19 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
     return enqueue('Печатные материалы', '/print-jobs', { gameId: game.id, teamId: team || null, blankIds, taskIds });
   }
 
+  async function warmUp() {
+    if (!window.confirm('Подготовить PDF для всех команд с выпущенными комплектами?')) return;
+    let prepared = 0;
+    for (const item of game.teams) {
+      const kits = await api.read<Page<Kit>>('materials', filterUrl('/kits', { gameId: game.id, teamId: item.id }));
+      if (kits.items.length !== 1 || kits.nextOffset != null) continue;
+      await enqueue('Подготовка PDF · ' + item.name, '/print-jobs', { gameId: game.id, teamId: item.id,
+        kitId: kits.items[0].id, blankIds: [], taskIds: [] });
+      prepared++;
+    }
+    setNotice('Поставлено в очередь ' + prepared + ' из ' + game.teams.length + '. Команды без однозначного комплекта пропущены.');
+  }
+
   async function entireKit() {
     const kits = await api.read<Page<Kit>>('materials', filterUrl('/kits', { gameId: game.id, teamId: team }));
     if (!kits.items.length) { setProblem('Комплект команды ещё не выпущен.'); return; }
@@ -102,6 +115,9 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
         {blanks.data?.nextOffset != null && <button className="quiet" onClick={() => setOffset(blanks.data!.nextOffset!)}>Следующие бланки</button>}
         <button disabled={working || !blanks.data || !selected.length && !taskCards || !team && !can(actor, 'admin')} onClick={() => void safely(() => prepare(selected))}>Подготовить PDF</button>
         <button className="quiet" disabled={working || !team || !online} onClick={() => void safely(entireKit)}>Весь комплект</button>
+        {can(actor, 'admin') && <button className="quiet" disabled={working || !online}
+          onClick={() => void safely(warmUp)}>Подготовить PDF всех команд</button>}
+        <p>Повторная печать того же комплекта использует готовый PDF. Скачать его можно в списке заданий.</p>
       </div>
       {!team && !can(actor, 'admin') && <p role="status">Для печати выберите команду.</p>}
       {can(actor, 'admin') && <fieldset className="stack">

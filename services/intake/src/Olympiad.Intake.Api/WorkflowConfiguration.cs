@@ -15,21 +15,23 @@ internal static class WorkflowConfiguration
         {
             CaptureActor=c=> { var actor=(Actor)c.Items[typeof(Actor)]!; return ActorSnapshots.Capture(actor.UserId,actor.Roles); },
             RestoreActor=(c,json)=> { var saved=ActorSnapshots.Read(json); c.Items[typeof(Actor)]=new Actor(saved.Id,saved.Roles.ToHashSet(StringComparer.Ordinal)); },
-            Track=(method,path)=>path!="/receipts/preview" && path!="/integrations/retake-cancellations" && method is "POST" or "PUT" or "PATCH" or "DELETE",
+            Track=(method,path)=>path!="/receipts/status" && path!="/receipts/preview" && path!="/integrations/retake-cancellations" && method is "POST" or "PUT" or "PATCH" or "DELETE",
             ResolveGame = async (context, body) => context.Request.RouteValues["id"] is string receiptId
                 ? await store.ExecuteAsync(async (session, ct) =>
                     (await session.Receipts.FindAsync(receiptId, ct))?.Blank.GameId, context.RequestAborted)
                 : OperationGame.FromRequest(context, body),
-            RunInBackground = path => path == "/receipts",
+            RunInBackground = path => path is "/receipts" or "/receipts/manual",
             ValidateBeforeAccept = (context, body) =>
             {
-                if (context.Request.Path == "/receipts")
+                if (context.Request.Path == "/receipts/manual")
+                    Endpoints.ValidateManual(body, context.RequestServices.GetRequiredService<ImageLimits>());
+                else if (context.Request.Path == "/receipts")
                     Endpoints.ValidateUpload(body, context.RequestServices.GetRequiredService<ImageLimits>());
             },
-            Checkpoint=path=>path=="/receipts"?"ReviewRegistered":
+            Checkpoint=path=>(path is "/receipts" or "/receipts/manual")?"ReviewRegistered":
                 path.StartsWith("/receipts/",StringComparison.Ordinal) && path.EndsWith("/retakes",StringComparison.Ordinal)
                     ? "RetakeRegistered" : null,
-            ReplayCode=(path,code)=>path=="/receipts"&&code==201?200:code,
+            ReplayCode=(path,code)=>(path is "/receipts" or "/receipts/manual")&&code==201?200:code,
             ProtectStatusEndpoint=route=>route.WithMetadata(new RequiredRoles("observer","checker","organizer","integration")),
             ClassifyError=Classify,
             Compensate=async (process,ct)=>

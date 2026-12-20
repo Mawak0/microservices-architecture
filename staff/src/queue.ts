@@ -132,7 +132,7 @@ export async function advance(job: Job, api: Pick<StaffApi, 'read' | 'submit'>):
 function confirmed(job: Job, resultId?: string): Job {
   // An intake receipt or retake always returns an identifier after durable delivery. An empty
   // successful response (for example a proxy error) isn't proof that we can delete the photo.
-  const photo = job.service === 'intake' && (job.path === '/receipts' || /^\/receipts\/[^/]+\/retakes$/.test(job.path));
+  const photo = job.service === 'intake' && (job.path === '/receipts' || job.path === '/receipts/manual' || /^\/receipts\/[^/]+\/retakes$/.test(job.path));
   if (photo && (typeof resultId !== 'string' || !resultId.trim())) return job;
   return { ...job, body: undefined, token: undefined, state: 'done', resultId, error: undefined };
 }

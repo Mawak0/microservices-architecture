@@ -3,7 +3,7 @@ import { ApiError, type Command } from '../api';
 import { pendingAssignment } from '../queue';
 import type { Workstation } from '../app';
 import { message } from '../messages';
-import { filterUrl, useQuery } from '../query';
+import { filterUrl, useScopedQuery, useQuery } from '../query';
 import { Photo } from './photo';
 import { pending, retakeCheckId, retakeJobs, RetakeConflicts } from './retake-request';
 import { availableAssignments, completedActions, latestVerdict, nextWork, opposite, renewOrRelease, sameAssignment, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
@@ -13,6 +13,18 @@ interface PendingTransition { key: string; completedWork: string; lane: Lane }
 
 export function Checker({ api, game, games, queue, online, jobs }: Workstation) {
   const [work, show] = useState<Work>();
+  const [past, inspect] = useState('');
+  const earlier = useScopedQuery(game.id + '/' + past, async signal => {
+    if (!past) return;
+    const check = await api.read<Work['check']>('review', '/checks/' + encodeURIComponent(past), signal);
+    if (check.id !== past) throw new Error('Дело изменилось');
+    return withPhoto(api, { lane: 'checks', id: past, check }, signal);
+  }, [api, jobs, online]);
+  const guide = useScopedQuery(game.id + '/' + work?.check.id, async signal => {
+    if (!work) return;
+    return api.read<{ statement?: string; multipleAnswersAllowed?: boolean; checkerHint?: string }>(
+      'review', '/checks/' + encodeURIComponent(work.check.id) + '/guide', signal);
+  }, [api, online]);
   const [lane, setLane] = useState<Lane>('checks');
   const [paused, pause] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -299,6 +311,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
 
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
+      if (past) return;
       if (lane !== 'checks' || !work || busy || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
           event.target instanceof HTMLElement && (event.target.matches('input, textarea, select, button') || event.target.isContentEditable)) return;
       if (event.key === '1' || event.key === '2') {
@@ -339,7 +352,16 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
         </section>
         <section className="panel stack">
           <h2>Задача {work.check.taskNumber}</h2>
+          {work.check.recheckReason && <p role="status">Перепроверка · {work.check.recheckReason}</p>}
           <p>Эталон <strong>{work.check.referenceAnswer}</strong></p>
+          {guide.data?.multipleAnswersAllowed !== false && <p role="note">{guide.data?.multipleAnswersAllowed
+            ? 'Допустимы другие решения. Эталон показывает один пример.'
+            : 'Уточните допустимые варианты ответа перед решением.'}</p>}
+          {guide.data?.checkerHint && <p>{guide.data.checkerHint}</p>}
+          <details key={work.check.id}><summary>Условие задачи</summary>
+            {guide.data?.statement || 'Условие недоступно.'}
+            {!guide.data?.statement && <button className="quiet" onClick={guide.reload}>Загрузить условие</button>}
+          </details>
           {!leaseValid(work) && <p role="alert">Срок назначения истёк.</p>}
           {needsConfirmation && <p role="status">Уточняем состояние назначения…</p>}
           {work.lane === 'checks' ? <div className="row">
@@ -383,11 +405,23 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
     </section>}
     <section className="panel">
       <h2>Мои последние решения</h2>
+      <button className="quiet" disabled={busy || !activity.data?.data.decisions.length} onClick={() => {
+        if (recentOffset) setRecentOffset(0);
+        else inspect(activity.data!.data.decisions[0].id);
+      }}>{recentOffset ? 'К последним решениям' : 'Предыдущий бланк'}</button>
+      {past && <section className="stack">
+        <button className="quiet" onClick={() => inspect('')}>Закрыть просмотр</button>
+        {earlier.error != null && <p role="alert">Не удалось обновить историю.</p>}
+        {earlier.data && <><p>Задача {earlier.data.check.taskNumber} · {verdictText(earlier.data.check.verdict)} · фото {earlier.data.check.imageVersion}</p>
+          <Photo key={past + '/' + earlier.data.check.imageVersion} blob={earlier.data.photo} title="Снимок из истории"/>
+          {!earlier.data.photo && <button onClick={earlier.reload}>Загрузить снимок снова</button>}</>}
+      </section>}
       <ul className="records">{activity.data?.data.decisions.map(item => <li key={item.id}>
         <span>Задача {item.taskNumber} · {verdictText(item.verdict)}</span>
+        <button className="quiet" onClick={() => inspect(item.id)}>Просмотреть снимок</button>
         {item.verdict && item.status === 'checked' && <button className="quiet" disabled={busy} onClick={() => void run(async () => {
           await stage('Исправление вердикта · задача ' + item.taskNumber, { service: 'review',
-            path: '/checks/' + item.id + '/self-correction', body: { revision: item.revision, verdict: opposite(item.verdict) } });
+            path: '/checks/' + item.id + '/self-correction', body: { revision: item.revision, imageVersion: item.imageVersion, verdict: opposite(item.verdict) } });
         })}>Изменить на «{verdictText(opposite(item.verdict))}»</button>}
       </li>)}</ul>
       {recentOffset > 0 && <button className="quiet" onClick={() => setRecentOffset(recentOffset - 12)}>Назад</button>}

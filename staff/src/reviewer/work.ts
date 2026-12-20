@@ -6,6 +6,7 @@ export type Verdict = 'correct' | 'incorrect';
 export type Lane = 'checks' | 'appeals';
 export interface Lease { token: string; expiresAt: string }
 export interface Check {
+  recheckReason?: string; taskId?: string;
   id: string; receiptId: string; teamId: string; taskNumber: string; referenceAnswer?: string; imageRef?: string;
   imageVersion: number; revision: number; status: string; verdict?: Verdict; originalVerdict?: Verdict;
   lease?: Lease; history?: { verdict: Verdict; actorId: string; recordedAt: string; reason?: string }[];

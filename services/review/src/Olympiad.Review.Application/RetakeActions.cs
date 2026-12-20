@@ -111,7 +111,7 @@ public sealed record WithdrawnVerdictData(string GameId, int AdmissionVersion, s
 public sealed class SelfCorrectVerdict(ITransactions transactions, IClock clock)
 {
     public async Task<Outcome<CheckView>> Execute(CommandIdentity identity, string id, int expectedRevision,
-        Verdict verdict, CancellationToken ct)
+        Verdict verdict, CancellationToken ct, int? expectedImageVersion = null)
     {
         var replay = await transactions.Replay<CheckView>(identity, ct);
         if (replay is not null) return replay;
@@ -122,6 +122,7 @@ public sealed class SelfCorrectVerdict(ITransactions transactions, IClock clock)
             var receipt = check.Receipt;
             RetakeActions.RequireMutable(s, receipt.GameId);
             var hasAppeal = s.Appeals.Exists(receipt.GameId, receipt.TeamId, receipt.TaskId);
+            check.RequireImageVersion(expectedImageVersion);
             check.CorrectOwn(identity.ActorId, expectedRevision, verdict, now, hasAppeal);
             s.Checks.Save(check);
             OutgoingEvents.Verdict(s.Events, check, "VerdictCorrected", now);

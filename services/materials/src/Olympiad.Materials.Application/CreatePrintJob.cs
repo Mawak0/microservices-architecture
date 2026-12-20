@@ -73,8 +73,13 @@ public sealed class CreatePrintJob(IGameMaterialsGateway games, ITeamAdmissionGa
             {
                 return await RestoreSubmissionAsync(session, prior, ct);
             }
-            var job = new PrintJob(Guid.NewGuid().ToString(), game.Id, command.TeamId, snapshot);
-            await session.PrintJobs.AddAsync(job, ct);
+            // The serializable transaction also fences concurrent requests with different operation keys.
+            var job = await session.PrintJobs.FindReusableAsync(game.Id, command.TeamId, snapshot, ct);
+            if (job is null)
+            {
+                job = new PrintJob(Guid.NewGuid().ToString(), game.Id, command.TeamId, snapshot);
+                await session.PrintJobs.AddAsync(job, ct);
+            }
             await session.Idempotency.AddAsync(new(scope, context.IdempotencyKey, fingerprint, [job.Id]), ct);
             return job;
         }, cancellationToken);

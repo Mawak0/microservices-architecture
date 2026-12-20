@@ -7,6 +7,7 @@ import type { Job } from '../queue';
 import type { Page } from '../types';
 import { Subjects } from '../observer/lookup';
 import type { Retake } from '../observer/scan-workplace';
+import { Rechecks } from './rechecks';
 import { Photo } from './photo';
 import { pending, retakeCheckId, retakeJobs, RetakeConflicts } from './retake-request';
 import { opposite, verdictText, type Check } from './work';
@@ -145,6 +146,7 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
 
   return <div className="stack">
     <h1>Администрирование проверки</h1>
+    <Rechecks key={game.id} {...{ api, game, online, jobs, queue }}/>
     {problem && <p role="alert">{problem}</p>}
     <RetakeConflicts api={api} jobs={retakeActions} online={online} open={openCheck}/>
     <section className="panel stack">

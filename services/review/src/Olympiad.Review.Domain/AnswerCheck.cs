@@ -9,7 +9,7 @@ public sealed record CheckSnapshot(string Id, Receipt Receipt, string ReferenceA
     IReadOnlyList<ExpiredAssignment> PreviousAssignments, Verdict? OriginalVerdict,
     Verdict? Verdict, IReadOnlyList<VerdictRecord> History, PhotoRetake? Retake = null,
     IReadOnlyList<AppliedPhotoRetake>? AppliedRetakes = null, Receipt? AcceptedReceipt = null,
-    IReadOnlyList<CancelledPhotoRetake>? CancelledRetakes = null);
+    IReadOnlyList<CancelledPhotoRetake>? CancelledRetakes = null, string? RecheckReason = null);
 
 /// <summary>One received answer and its fenced ownership; owns every verdict revision.</summary>
 public sealed partial class AnswerCheck
@@ -19,6 +19,7 @@ public sealed partial class AnswerCheck
     private readonly List<AppliedPhotoRetake> appliedRetakes;
     private readonly List<CancelledPhotoRetake> cancelledRetakes;
     public Receipt? AcceptedReceipt { get; }
+    public string? RecheckReason { get; private set; }
     public string Id { get; }
     public Receipt Receipt { get; private set; }
     public string ReferenceAnswer { get; }
@@ -31,6 +32,7 @@ public sealed partial class AnswerCheck
     public IReadOnlyList<VerdictRecord> History => history.AsReadOnly();
     private AnswerCheck(CheckSnapshot snapshot)
     {
+        RecheckReason = snapshot.RecheckReason;
         Id = snapshot.Id; Receipt = snapshot.Receipt; ReferenceAnswer = snapshot.ReferenceAnswer; Stage = snapshot.Stage;
         Retake = snapshot.Retake;
         Assignment = snapshot.Assignment; OriginalVerdict = snapshot.OriginalVerdict; Verdict = snapshot.Verdict;
@@ -50,7 +52,7 @@ public sealed partial class AnswerCheck
     }
     public static AnswerCheck Restore(CheckSnapshot snapshot) => new(snapshot);
     public CheckSnapshot Snapshot() => new(Id, Receipt, ReferenceAnswer, Stage, Assignment, previous.ToArray(),
-        OriginalVerdict, Verdict, history.ToArray(), Retake, appliedRetakes.ToArray(), AcceptedReceipt, cancelledRetakes.ToArray());
+        OriginalVerdict, Verdict, history.ToArray(), Retake, appliedRetakes.ToArray(), AcceptedReceipt, cancelledRetakes.ToArray(), RecheckReason);
     public bool MatchesAcceptedReceipt(Receipt receipt) => AcceptedReceipt is { } accepted
         ? accepted == receipt
         : Receipt with { ImageVersion = 1, ImageRef = receipt.ImageRef } == receipt;
@@ -81,11 +83,22 @@ public sealed partial class AnswerCheck
         RequireOwner(actorId, token, now, mayReleaseOtherOwner); Invalidate();
         Stage = Stage == CheckStage.AppealChecking ? CheckStage.AppealPending : CheckStage.Pending;
     }
+    public void Reopen(string reason)
+    {
+        if (Stage != CheckStage.Checked || Verdict is null || Assignment is not null || Retake is not null)
+            throw new DomainFailure("RECHECK_CONFLICT");
+        RecheckReason = Required.Text(reason);
+        Verdict = null;
+        Stage = CheckStage.Pending;
+    }
+
     public void Record(Verdict verdict, string actorId, string token, DateTimeOffset now)
     {
         RequireOwner(actorId, token, now);
         if (Stage != CheckStage.Checking) throw new DomainFailure("CHECK_ALREADY_ASSIGNED");
-        Append(verdict, actorId, now, null); OriginalVerdict ??= verdict;
+        Append(verdict, actorId, now, RecheckReason);
+        RecheckReason = null;
+        OriginalVerdict ??= verdict;
         Invalidate(); Stage = CheckStage.Checked;
     }
     public void OpenAppeal()

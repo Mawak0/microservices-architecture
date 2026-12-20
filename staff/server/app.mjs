@@ -6,7 +6,7 @@ import { belongsToGame, directoryContains } from './game-access.mjs';
 const routes = {
   materials: new Set(['blanks', 'kits', 'print-jobs', 'operations']),
   intake: new Set(['receipts', 'operations']),
-  review: new Set(['checks', 'review-queues', 'appeals', 'appeal-quotas', 'retakes', 'operations']),
+  review: new Set(['rechecks', 'checks', 'review-queues', 'appeals', 'appeal-quotas', 'retakes', 'operations']),
 };
 const forwardedRequestHeaders = ['content-type', 'idempotency-key', 'assignment-token', 'if-none-match'];
 const forwardedResponseHeaders = ['content-type', 'operation-id', 'operation-location', 'operation-status',

@@ -822,7 +822,9 @@
                 "description": "Возвращается со значением true после проверки переданного gameId.",
                 "schema": {
                   "type": "string",
-                  "enum": ["true"]
+                  "enum": [
+                    "true"
+                  ]
                 }
               }
             },
@@ -884,6 +886,52 @@
           },
           "404": {
             "description": "Операция отсутствует или принадлежит другому пользователю"
+          }
+        }
+      }
+    },
+    "/health/live": {
+      "get": {
+        "operationId": "processLiveness",
+        "summary": "Процесс отвечает",
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Процесс отвечает"
+          }
+        },
+        "security": []
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "serviceReadiness",
+        "summary": "Сервис готов принимать запросы",
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Сервис готов принимать запросы"
+          },
+          "503": {
+            "description": "Не закончена инициализация или нарушена критическая проверка"
+          }
+        },
+        "security": []
+      }
+    },
+    "/monitoring": {
+      "get": {
+        "operationId": "monitoringReport",
+        "summary": "Метрики, контрольные границы и состояние зависимостей",
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Метрики, контрольные границы и состояние зависимостей"
+          },
+          "403": {
+            "description": "Доступ запрещён"
           }
         }
       }

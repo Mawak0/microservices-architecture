@@ -1,3 +1,4 @@
+using Olympiad.Materials.Infrastructure.Persistence;
 using Olympiad.Materials.Application;
 using Olympiad.Materials.Domain;
 using Olympiad.Materials.Infrastructure.Security;
@@ -7,6 +8,23 @@ namespace Olympiad.Materials.Tests;
 
 public sealed class ApplicationTests
 {
+    [Fact]
+    public async Task DifferentKeysShareOneJobUntilTemplateChanges()
+    {
+        var db = new PostgresDatabase(TestDatabase.For(Guid.NewGuid().ToString()));
+        await db.InitializeAsync();
+        var tx = new PostgresMaterialsTransactions(db);
+        var dependencies = new StubDependencies();
+        var handler = new CreatePrintJob(dependencies, dependencies, dependencies, dependencies, tx);
+        var request = new CreatePrintJobCommand("game", "team", [], ["task-1"]);
+        var jobs = await Task.WhenAll(handler.ExecuteAsync(Sample.Admin("first"), request, default),
+            handler.ExecuteAsync(Sample.Admin("second"), request, default));
+        Assert.Equal(jobs[0].Id, jobs[1].Id);
+        dependencies.Game = Sample.Game(key: "new-layout");
+        var changed = await handler.ExecuteAsync(Sample.Admin("third"), request, default);
+        Assert.NotEqual(jobs[0].Id, changed.Id);
+    }
+
     private static HmacBlankTokenProtector Tokens() => new(Enumerable.Range(0, 32).Select(i => (byte)i).ToArray());
     [Fact] public async Task SuccessfulIssuanceReplaySurvivesDependencyOutageAndRevokedAdmission()
     {

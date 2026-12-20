@@ -11,8 +11,10 @@ namespace Olympiad.Intake.Infrastructure.Http;
 /// <summary>Only a committed receiver result acknowledges the submission's irreversible checkpoint.</summary>
 public sealed class ReviewDelivery(HttpClient review,IProcessStore processes,S3Objects images) : IEventPublisher
 {
+    private static readonly System.Diagnostics.ActivitySource Operations = new("Olympiad.Operations");
     public async Task PublishAsync(IntakeEvent message,CancellationToken ct)
     {
+        using var sample = Operations.StartActivity("review.delivery");
         if(message is UploadAbandoned abandoned) { await images.DeleteOwnerAsync(abandoned.AggregateId,ct); return; }
         var path = message switch
         {
