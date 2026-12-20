@@ -18,7 +18,7 @@ export interface PendingActions {
 export interface CaptureDraft {
   key: string;
   localVersion?: number;
-  scan: { qrToken: string; imageBase64: string; imageMediaType: 'image/png' | 'image/jpeg'; url: string };
+  scan: { qrToken: string; imageBase64: string; imageMediaType: 'image/png' | 'image/jpeg'; url: string; sourceBytes?: number; sentBytes?: number };
   retake?: { id: string; checkId: string; receiptId: string; blankId: string; teamId: string; taskNumber: string;
     requiresApproval: boolean; approved: boolean; imageVersion: number };
   blank?: { blankId: string; teamId: string; taskNumber: string; modifier?: { kind: string; value: number } };

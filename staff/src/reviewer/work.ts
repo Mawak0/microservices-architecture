@@ -39,10 +39,10 @@ export async function withPhoto(api: StaffClient, work: Work, signal?: AbortSign
 export async function nextWork(api: StaffClient, gameId: string, lane: Lane, exclude?: string): Promise<Work | undefined> {
   if (lane === 'checks') {
     const check = await api.command<Check | undefined>({ service: 'review', path: '/checks/next', body: { gameId } });
-    if (check?.id && check.lease && check.id !== exclude) return withPhoto(api, { id: check.id, lane, check });
+    if (check?.id && check.lease && check.id !== exclude) return { id: check.id, lane, check };
   } else {
     const appeal = await api.command<Appeal | undefined>({ service: 'review', path: '/appeals/next', body: { gameId } });
-    if (appeal?.id && appeal.check.lease) return withPhoto(api, { ...appeal, lane });
+    if (appeal?.id && appeal.check.lease) return { ...appeal, lane };
   }
 }
 

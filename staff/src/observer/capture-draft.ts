@@ -153,9 +153,10 @@ export function useCaptureDraft({ actor, game, drafts, api, online, setDirty, se
       if (!await drafts.saveDraft(actor.id, game.id, next)) return;
       // Do not drop an independently captured photo from the list. Reload also
       // discovers photos written by another tab during the capture.
-      if (!active.current) return;
+      if (!active.current) return true;
       apply({ stage: 'ready', draft: next, saved: withSaved(saved, next) });
       await reload();
+      return true;
     } catch {
       apply({ stage: 'unsaved', draft: next, saved });
     }

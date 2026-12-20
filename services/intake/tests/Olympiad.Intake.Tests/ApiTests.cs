@@ -23,6 +23,18 @@ namespace Olympiad.Intake.Tests;
 public sealed class ApiTests
 {
     [Fact]
+    public async Task OnlyAdministratorSeesImageCacheMetrics()
+    {
+        await using var app = new ApiFixture();
+        using var client = app.CreateClient();
+        using var forbidden = await app.Send(client, HttpMethod.Get, "/monitoring/images", token: "checker");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var allowed = await app.Send(client, HttpMethod.Get, "/monitoring/images", token: "admin");
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.DoesNotContain("receiptId", await allowed.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task ManualIntakeRequiresUnambiguousBlankAndConflictsWithNormalDuplicate()
     {
         await using var app = new ApiFixture(workflows: true);
@@ -417,6 +429,9 @@ public sealed class ApiTests
         var id = receipt.GetProperty("id").GetString()!;
         var path = $"/receipts/{id}/retakes";
         app.Backend.RetakeReceipt = id;
+        using var warmed = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image", token: "checker");
+        Assert.Equal(HttpStatusCode.OK, warmed.StatusCode);
+        Assert.True(warmed.Headers.CacheControl?.NoStore);
 
         object Payload(string expected = "registered", string actual = "registered", bool legible = true, string request = "request")
         {
@@ -465,6 +480,9 @@ public sealed class ApiTests
         using var replacement = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image/versions/2", token: "checker");
         Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
         Assert.Equal(HttpStatusCode.OK, replacement.StatusCode);
+        using var current = await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image", token: "checker");
+        Assert.Equal(await replacement.Content.ReadAsByteArrayAsync(), await current.Content.ReadAsByteArrayAsync());
+        Assert.Equal(await warmed.Content.ReadAsByteArrayAsync(), await initial.Content.ReadAsByteArrayAsync());
         Assert.NotEqual(await initial.Content.ReadAsByteArrayAsync(), await replacement.Content.ReadAsByteArrayAsync());
         await Error(await app.Send(client, HttpMethod.Get, $"/receipts/{id}/image/versions/3", token: "checker"), 404, "NOT_FOUND");
     }

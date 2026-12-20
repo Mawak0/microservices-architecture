@@ -67,12 +67,15 @@ it('saves a single keyboard verdict and shows the prepared next card with its ow
   render(<Checker {...props}/>);
   fireEvent.click(await screen.findByText('Взять следующую карточку'));
   await screen.findByRole('img', { name: 'Бланк задачи 1' });
-  await waitFor(() => expect(api.artifact).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(api.command.mock.calls.filter(([cmd]) => cmd.path === '/checks/next')).toHaveLength(2));
+  expect(api.artifact).toHaveBeenCalledTimes(1);
   fireEvent.keyDown(window, { key: '1', repeat: true });
   expect(queue.enqueue).not.toHaveBeenCalled();
   fireEvent.keyDown(window, { key: '1' });
   fireEvent.keyDown(window, { key: '1' });
   await screen.findByRole('heading', { name: 'Задача 2' });
+  expect(api.artifact).toHaveBeenCalledTimes(2);
+  expect(api.artifact).toHaveBeenLastCalledWith('intake', '/receipts/receipt-2/image/versions/2', undefined);
   expect(queue.enqueue).toHaveBeenCalledTimes(1);
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({
     path: '/checks/check-1/verdict', token: 'token-1', body: { verdict: 'correct' },

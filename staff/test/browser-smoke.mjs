@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -84,6 +85,15 @@ try {
     await qr.decode();
     const canvas = document.createElement('canvas');
     drawAnswerSheet(canvas, qr, fields);
+    // Simulate camera grain on a real sheet while keeping the printed QR and answer readable.
+    const ctx = canvas.getContext('2d');
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let seed = 29;
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      for (let k = 0; k < 3; k++) pixels.data[i + k] -= seed >>> 28;
+    }
+    ctx.putImageData(pixels, 0, 0);
     return canvas.toDataURL('image/png').split(',')[1];
   }, { base64: first.base64, fields: {
     teamName: game.teams[0].name, blankNumber: first.blank.number, taskNumber: first.blank.taskNumber,
@@ -163,7 +173,15 @@ try {
   }
   const [originalDraft] = await localCaptures(capture);
   assert.ok(originalDraft?.key);
-  assert.equal(originalDraft.scan.imageBase64, filledSheet);
+  assert.equal(originalDraft.scan.imageMediaType, 'image/jpeg');
+  assert.ok(originalDraft.scan.imageBase64.length < filledSheet.length);
+  console.log('Compressed sheet bytes', originalDraft.scan.sourceBytes, originalDraft.scan.sentBytes);
+  await capture.getByText('Оригиналы на устройстве', { exact: true }).click();
+  const download = capture.waitForEvent('download');
+  await capture.getByRole('button', { name: /Скачать оригинал/ }).first().click();
+  const original = await download;
+  assert.ok((await readFile(await original.path())).equals(Buffer.from(filledSheet, 'base64')));
+  console.log('PASS Скачанный оригинал побайтно совпадает с файлом до сжатия');
   assert.equal(originalDraft.scan.qrToken, first.blank.qrToken);
   assert.equal(submissions.length, 0);
   await capture.getByRole('button', { name: 'Печать', exact: true }).click();
@@ -234,7 +252,7 @@ try {
   assert.equal(await unconfirmedTab.getByRole('img', { name: 'Снимок для отправки' }).getAttribute('src'),
     await capture.getByRole('img', { name: 'Снимок для отправки' }).getAttribute('src'));
   await unconfirmedTab.close();
-  console.log('PASS Браузер сохранил неподтверждённый оригинал и ключ после переключения раздела, перезагрузки и второй вкладки');
+  console.log('PASS Браузер сохранил неподтверждённый снимок для отправки и ключ после переключения раздела, перезагрузки и второй вкладки');
   await capture.getByRole('button', { name: 'Снимок чёткий — отправить' }).click();
   await waitFor('The server did not accept the original submission', () => firstStatus);
   assert.equal(firstStatus, 202, "The original submission must acknowledge the saved upload");

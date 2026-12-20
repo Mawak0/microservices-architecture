@@ -72,13 +72,14 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   const latestJobs = useRef(jobs);
   latestJobs.current = jobs;
 
-  async function acquire(targetLane: Lane, exclude?: string) {
+  async function acquire(targetLane: Lane, exclude?: string, reserveOnly = false) {
     // Read the recorded actions before asking the server for assignments. If
     // an action completes during the request, its new stamp forces a recheck.
     const saved = await queue.list?.() ?? latestJobs.current;
     const current = await api.read<Activity>('review', filterUrl('/checks/activity', { gameId: game.id, limit: 1 }), AbortSignal.timeout(8_000));
     const own = availableAssignments(current, saved, targetLane, serverNow()).find(item => item.id !== exclude);
-    const item = own ? await withPhoto(api, own) : await nextWork(api, game.id, targetLane, exclude);
+    const assigned = own ?? await nextWork(api, game.id, targetLane, exclude);
+    const item = assigned && !reserveOnly ? await withPhoto(api, assigned) : assigned;
     const latest = await queue.list?.() ?? latestJobs.current;
     return item && leaseValid(item) && !latest.some(job => pendingAssignment(job, item.check.lease?.token))
       ? { ...item, observedActions: completedActions(item, saved, game.id) } : undefined;
@@ -100,7 +101,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
 
   useEffect(() => {
     if (work?.lane === 'checks' && leaseValid(work) && !needsConfirmation && online && !paused && !next.current) {
-      next.current = acquire(work.lane, work.id).catch(() => undefined);
+      next.current = acquire(work.lane, work.id, true).catch(() => undefined);
     }
   }, [api, game.id, work, online, paused, needsConfirmation]);
 
@@ -295,7 +296,10 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
         ' · задача ' + work.check.taskNumber, command);
       const reserved = next.current;
       next.current = undefined;
-      const prepared = await reserved;
+      const assignment = await reserved;
+      const prepared = mounted.current && assignment && leaseValid(assignment) &&
+        !(await queue.list?.() ?? latestJobs.current).some(row => pendingAssignment(row, assignment.check.lease?.token))
+        ? await withPhoto(api, assignment) : undefined;
       if (mounted.current) {
         if (prepared && leaseValid(prepared) && !(await queue.list?.() ?? latestJobs.current).some(job => pendingAssignment(job, prepared.check.lease?.token))) show(prepared);
         else {

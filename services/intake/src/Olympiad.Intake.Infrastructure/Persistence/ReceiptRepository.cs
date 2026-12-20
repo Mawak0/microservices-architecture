@@ -25,7 +25,7 @@ internal sealed class ReceiptRepository(PostgresScope db) : IReceiptRepository
     }
     public async Task<ImageReference?> ImageAsync(string receiptId, CancellationToken ct)
     {
-        await using var command = db.Command("SELECT object_key,media_type,image_size,image_sha256,image_ref FROM receipts WHERE id=@id", ("@id", receiptId));
+        await using var command = db.Command("SELECT object_key,media_type,image_size,image_sha256,download_ref FROM receipt_images WHERE receipt_id=@id ORDER BY version DESC LIMIT 1", ("@id", receiptId));
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? new(reader.GetString(0), reader.GetString(1), reader.GetInt64(2), reader.GetString(3), reader.GetString(4)) : null;
     }

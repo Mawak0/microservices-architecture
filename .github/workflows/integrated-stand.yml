@@ -6,6 +6,8 @@ jobs:
   end-to-end:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      IMAGE_CACHE_LOCAL_MIB: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,6 +64,8 @@ jobs:
         run: |
           node demo/smoke.mjs
           node demo/quality-smoke.mjs
+      - name: Verify two bursts of 500 concurrent photo reads against Redis
+        run: node demo/photo-load.mjs
       - name: Record durable identities and objects
         run: node demo/restart-smoke.mjs before
       - name: Verify isolation

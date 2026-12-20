@@ -1,3 +1,5 @@
+import { originals } from './originals';
+import { Recent } from './recent';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api';
 import type { Workstation } from '../app';
@@ -20,6 +22,15 @@ export function ScanWorkplace(ctx: Workstation) {
     [api, game.id, retakeOffset, online, ctx.jobs], 10_000);
   const [selectedRetake, pickRetake] = useState<Retake>();
   const retake = draft ? draft.retake : selectedRetake;
+  const [uncompressed, keepSize] = useState(false);
+  const [archiveRevision, refreshArchive] = useState(0);
+  const [archiveError, warn] = useState(false);
+  function remember(file: Blob) {
+    void originals(ctx.actor.id, game.id, file).then(() => {
+      refreshArchive(value => value + 1);
+      warn(false);
+    }, () => warn(true));
+  }
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const [camera, setCamera] = useState(false);
@@ -72,7 +83,8 @@ export function ScanWorkplace(ctx: Workstation) {
     setBusy(true);
     setProblem('');
     try {
-      const latest = await readScan(await source());
+      const original = await source();
+      const latest = await readScan(original, undefined, !uncompressed);
       const alreadyQueued = ctx.jobs.some(job => job.state !== 'conflict' &&
         job.service === 'intake' && job.gameId === game.id &&
         (job.body as { qrToken?: string; retakeId?: string } | undefined)?.qrToken === latest.qrToken &&
@@ -83,7 +95,8 @@ export function ScanWorkplace(ctx: Workstation) {
       }
       // Commit the final photo before requesting its online preview; even leaving this tab or game
       // while the request is in flight cannot lose the already staged capture.
-      await capture.create({ key: crypto.randomUUID(), scan: latest, retake: selectedRetake });
+      if (await capture.create({ key: crypto.randomUUID(), scan: latest, retake: selectedRetake }))
+        remember(original);
     } catch (error) { if (active.current) setProblem(message(error)); }
     finally {
       capture.finishCapture();
@@ -148,6 +161,10 @@ export function ScanWorkplace(ctx: Workstation) {
   const blank = draft?.blank;
   return <section className="panel stack">
     <h2>Сканирование бланков</h2>
+    <Recent owner={ctx.actor.id} game={game.id} revision={archiveRevision}/>
+    {archiveError && <p role="status">Не удалось сохранить отдельную копию оригинала. Снимок для отправки доступен.</p>}
+    <label><input type="checkbox" checked={uncompressed} disabled={busy}
+      onChange={event => keepSize(event.target.checked)}/>Снимать без сжатия</label>
     <div className="row">
       {capture.saved.length > 0 && <label>Сохранённые снимки<select value={unsaved ? '' : draft?.key ?? ''}
         disabled={busy || restoring || storageError || unsaved} onChange={e => {
@@ -207,6 +224,10 @@ export function ScanWorkplace(ctx: Workstation) {
         <p role="alert">Снимок пока не сохранён на устройстве. Не закрывайте страницу; повторите сохранение.</p>
         <button className="quiet" disabled={busy} onClick={() => void retrySave()}>Повторить сохранение снимка</button>
       </div> : <p role="status">Снимок сохранён на устройстве до подтверждения отправки.</p>}
+      {draft.scan.sourceBytes && draft.scan.sentBytes && <p>
+        {Math.ceil(draft.scan.sourceBytes / 1024)} КБ → {Math.ceil(draft.scan.sentBytes / 1024)} КБ.
+        Проверьте читаемость ответа на снимке ниже. При необходимости снимите заново без сжатия.
+      </p>}
       <img className="scanner-preview" src={draft.scan.url} alt="Снимок для отправки"/>
       <p>{blank || retake
         ? (game.teams.find(t => t.id === (blank ?? retake)?.teamId)?.name ?? (blank ?? retake)?.teamId) + ' · задача ' + (blank ?? retake)?.taskNumber
