@@ -6,7 +6,8 @@ namespace Olympiad.Review.Infrastructure;
 public sealed class NpgsqlTransactions(PostgresDatabase database) : ITransactions
 {
     public Task<Outcome<T>?> Replay<T>(CommandIdentity identity, CancellationToken ct) =>
-        Task.FromResult(database.Store.Run((connection, transaction) => Read<T>(new DatabaseScope(connection, transaction, ct), identity), ct));
+        database.Store.RunAsync((connection, transaction, token) =>
+            Task.FromResult(Read<T>(new DatabaseScope(connection, transaction, token), identity)), ct);
     public Task<Outcome<T>> Run<T>(CommandIdentity? identity, Func<IReviewSession, Outcome<T>> action, CancellationToken ct) =>
         RunAsync(identity, session => Task.FromResult(action(session)), ct);
     public Task<Outcome<T>> RunAsync<T>(CommandIdentity? identity, Func<IReviewSession, Task<Outcome<T>>> action, CancellationToken ct) =>
@@ -15,11 +16,35 @@ public sealed class NpgsqlTransactions(PostgresDatabase database) : ITransaction
             var scope = new DatabaseScope(connection, transaction, token);
             if (identity is not null && Read<T>(scope, identity) is { } replay) return replay;
             var result = await action(new ReviewSession(scope));
-            if (identity is not null) scope.Execute("INSERT INTO idempotency(actor_id,operation,key,fingerprint,result) VALUES(@actor,@operation,@key,@fingerprint,@result)",
-                ("@actor", identity.ActorId), ("@operation", identity.Operation), ("@key", identity.Key),
-                ("@fingerprint", identity.Fingerprint), ("@result", DatabaseScope.Serialize(result)));
+            if (identity is not null) Remember(scope, identity, result);
             return result;
         }, ct);
+    public Task<Outcome<T>> RunVerdict<T>(CommandIdentity identity, string id, IClock clock,
+        Func<IReviewSession, AnswerCheck, DateTimeOffset, Outcome<T>> action, CancellationToken ct) =>
+        database.Store.RunLockedAsync(async (connection, transaction, token) =>
+        {
+            var scope = new DatabaseScope(connection, transaction, token);
+            // Serialize only identical command keys. Different checks may update the same
+            // atomic statistics counter without invalidating a serializable snapshot.
+            await using var key = scope.Command("SELECT pg_advisory_xact_lock(hashtextextended(@key, 0))",
+                ("@key", DatabaseScope.Serialize(new[] { identity.ActorId, identity.Operation, identity.Key })));
+            await key.ExecuteNonQueryAsync(token);
+            if (Read<T>(scope, identity) is { } replay) return replay;
+            // Do not hold the check while calling the external clock. NOWAIT forces
+            // a new time sample on retry if a competing writer owns the check.
+            var now = await clock.Now(token);
+            var snapshot = scope.Read<CheckSnapshot>("SELECT snapshot FROM checks WHERE id=@id FOR UPDATE NOWAIT", ("@id", id))
+                ?? throw new DomainFailure("NOT_FOUND", FailureKind.Missing);
+            var result = action(new ReviewSession(scope), AnswerCheck.Restore(snapshot), now);
+            Remember(scope, identity, result);
+            return result;
+        }, ct);
+
+    private static void Remember<T>(DatabaseScope scope, CommandIdentity identity, Outcome<T> result) =>
+        scope.Execute("INSERT INTO idempotency(actor_id,operation,key,fingerprint,result) VALUES(@actor,@operation,@key,@fingerprint,@result)",
+                ("@actor", identity.ActorId), ("@operation", identity.Operation), ("@key", identity.Key),
+                ("@fingerprint", identity.Fingerprint), ("@result", DatabaseScope.Serialize(result)));
+
     private static Outcome<T>? Read<T>(DatabaseScope scope, CommandIdentity identity)
     {
         using var command = scope.Command("""

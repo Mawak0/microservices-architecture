@@ -38,6 +38,7 @@ public sealed class HttpWorkflowOptions
     public Func<string, int, int> ReplayCode { get; init; } = (_, code) => code;
     public Func<ProcessSnapshot, CancellationToken, Task> Compensate { get; init; } = (_, _) => Task.CompletedTask;
     public Action<RouteHandlerBuilder> ProtectStatusEndpoint { get; init; } = _ => { };
+    public int Parallelism { get; init; } = 1;
     public TimeSpan Lease { get; init; } = TimeSpan.FromSeconds(60);
     public TimeSpan CheckpointTimeout { get; init; } = TimeSpan.FromSeconds(30);
     public TimeSpan RetryBase { get; init; } = TimeSpan.FromSeconds(1);
