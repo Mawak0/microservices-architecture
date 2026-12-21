@@ -1,3 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../Olympiad.Review.Application/Olympiad.Review.Application.csproj" />  <ProjectReference Include="../../../../building-blocks/Olympiad.Persistence.Postgres/Olympiad.Persistence.Postgres.csproj" />
+    <InternalsVisibleTo Include="Olympiad.Review.Tests" />
     <EmbeddedResource Include="PersistenceSchema.sql" />
   </ItemGroup></Project>
