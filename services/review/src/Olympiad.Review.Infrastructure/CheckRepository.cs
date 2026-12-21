@@ -13,13 +13,21 @@ internal sealed class CheckRepository(DatabaseScope database) : ICheckRepository
         "SELECT snapshot FROM checks WHERE game_id=@game ORDER BY arrival_order", ("@game", gameId))
         .Select(AnswerCheck.Restore).ToArray();
     public AnswerCheck? NextAvailable(string gameId, DateTimeOffset now, bool appeal) => Restore(
-        database.Read<CheckSnapshot>("""
-            SELECT snapshot FROM checks WHERE game_id=@game AND
-                (queue_stage=@pending OR (queue_stage=@working AND assignment_until<=@now))
+        database.Read<CheckSnapshot>(NextAvailableSql(appeal), ("@game", gameId), ("@now", now.UtcDateTime)));
+
+    internal static string NextAvailableSql(bool appeal)
+    {
+        // Only enum constants are embedded. PostgreSQL must see the partial index
+        // predicate even in a generic plan. Test expiry while walking that index in order.
+        var pending = (int)(appeal ? CheckStage.AppealPending : CheckStage.Pending);
+        var working = (int)(appeal ? CheckStage.AppealChecking : CheckStage.Checking);
+        return $"""
+            SELECT snapshot FROM checks
+            WHERE game_id=@game AND queue_stage IN ({pending},{working})
+              AND CASE WHEN queue_stage={pending} THEN true ELSE assignment_until<=@now END
             ORDER BY arrival_order LIMIT 1 FOR UPDATE SKIP LOCKED
-            """, ("@game", gameId), ("@now", now.UtcDateTime),
-            ("@pending", (int)(appeal ? CheckStage.AppealPending : CheckStage.Pending)),
-            ("@working", (int)(appeal ? CheckStage.AppealChecking : CheckStage.Checking))));
+            """;
+    }
 
     public int CountAssigned(string actorId, DateTimeOffset now)
     {
