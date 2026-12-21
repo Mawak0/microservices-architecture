@@ -61,6 +61,10 @@ UPDATE checks SET queue_stage=(snapshot::jsonb->>'stage')::INTEGER,
 WHERE queue_stage IS NULL;
 ALTER TABLE checks ALTER COLUMN queue_stage SET NOT NULL;
 CREATE INDEX IF NOT EXISTS checks_queue ON checks(game_id,queue_stage,arrival_order);
+-- CheckStage.Pending/Checking and AppealPending/AppealChecking respectively.
+-- Keep arrival order across both states, without a prefix of finished checks.
+CREATE INDEX IF NOT EXISTS checks_next_answer ON checks(game_id,arrival_order) WHERE queue_stage IN (0,1);
+CREATE INDEX IF NOT EXISTS checks_next_appeal ON checks(game_id,arrival_order) WHERE queue_stage IN (3,4);
 CREATE INDEX IF NOT EXISTS checks_assigned_actor ON checks(assigned_actor,assignment_until);
 CREATE INDEX IF NOT EXISTS checks_due_assignments ON checks(assignment_until,arrival_order)
     WHERE assignment_until IS NOT NULL;
