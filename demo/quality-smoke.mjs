@@ -51,10 +51,17 @@ const claim = async () => {
   throw Error('Expected one pending check');
 };
 const first = await claim();
+const totals = async () => (await request('/api/review/task-statistics?gameId=' + game.id)).items;
+const expected = (correct, pending) => [{ taskId: selection.taskId, attempts: 1, decided: 1 - pending,
+  correct, pending, successRate: correct }];
+assert.deepEqual(await totals(), expected(0, 1));
+const denied = await fetch(base + '/api/review/task-statistics?gameId=' + game.id, { headers: { 'x-demo-role': 'observer' } });
+assert.equal(denied.status, 403);
 const path = review + 'checks/' + first.id;
 const guide = await request(path + '/guide', undefined, 'checker');
 assert.ok(guide.multipleAnswersAllowed && guide.statement);
 await request(path + '/verdict', { verdict: 'incorrect' }, 'checker', first.lease.token);
+assert.deepEqual(await totals(), expected(0, 0));
 const quota = await request(review + 'appeal-quotas/' + game.id);
 const preview = await request(review + 'rechecks?gameId=' + game.id + '&taskId=' + selection.taskId);
 assert.equal(preview.count, 1);
@@ -65,9 +72,11 @@ const reopen = () => request(review + 'rechecks', batch, 'admin', undefined, bat
 assert.equal((await reopen()).reopened, 1);
 assert.equal((await reopen()).reopened, 1);
 const second = await claim();
+assert.deepEqual(await totals(), expected(0, 1));
 assert.equal(second.id, first.id);
 assert.equal(second.recheckReason, reason);
 await request(path + '/verdict', { verdict: 'correct' }, 'checker', second.lease.token);
+assert.deepEqual(await totals(), expected(1, 0));
 const current = await request(path);
 assert.equal(current.originalVerdict, 'incorrect');
 assert.equal(current.history.length, 2);
