@@ -24,6 +24,28 @@ public sealed class CreatePrintJob(IGameMaterialsGateway games, ITeamAdmissionGa
             return prior is null ? null : await RestoreSubmissionAsync(session, prior, ct);
         }, cancellationToken);
         if (replay is not null) return replay;
+        var snapshot = await DescribeAsync(command, cancellationToken);
+        return await transactions.ExecuteAsync(async (session, ct) =>
+        {
+            var prior = await CommandReplay.FindAsync(session, scope, context.IdempotencyKey, fingerprint, ct);
+            if (prior is not null)
+            {
+                return await RestoreSubmissionAsync(session, prior, ct);
+            }
+            // The serializable transaction also fences concurrent requests with different operation keys.
+            var job = await session.PrintJobs.FindReusableAsync(command.GameId, command.TeamId, snapshot, ct);
+            if (job is null)
+            {
+                job = new PrintJob(Guid.NewGuid().ToString(), command.GameId, command.TeamId, snapshot);
+                await session.PrintJobs.AddAsync(job, ct);
+            }
+            await session.Idempotency.AddAsync(new(scope, context.IdempotencyKey, fingerprint, [job.Id]), ct);
+            return job;
+        }, cancellationToken);
+    }
+
+    internal async Task<PrintSnapshot> DescribeAsync(CreatePrintJobCommand command, CancellationToken cancellationToken)
+    {
         var game = await games.GetAsync(command.GameId, cancellationToken);
         if (command.TeamId is not null) (await teams.GetAsync(command.TeamId, cancellationToken)).EnsureAdmittedTo(game.Id);
         var blankIds = command.BlankIds;
@@ -65,25 +87,9 @@ public sealed class CreatePrintJob(IGameMaterialsGateway games, ITeamAdmissionGa
         foreach (var teamId in blanks.Select(b => b.TeamId).Distinct())
             teamNames[teamId] = (await teams.GetAsync(teamId, cancellationToken)).Name;
         var template = await templates.GetAsync(game.TemplateKey, cancellationToken);
-        var snapshot = new PrintSnapshot(template, game.TemplateParameters, blanks.Select(b => new PrintableBlank(b, teamNames[b.TeamId])), printableTasks);
-        return await transactions.ExecuteAsync(async (session, ct) =>
-        {
-            var prior = await CommandReplay.FindAsync(session, scope, context.IdempotencyKey, fingerprint, ct);
-            if (prior is not null)
-            {
-                return await RestoreSubmissionAsync(session, prior, ct);
-            }
-            // The serializable transaction also fences concurrent requests with different operation keys.
-            var job = await session.PrintJobs.FindReusableAsync(game.Id, command.TeamId, snapshot, ct);
-            if (job is null)
-            {
-                job = new PrintJob(Guid.NewGuid().ToString(), game.Id, command.TeamId, snapshot);
-                await session.PrintJobs.AddAsync(job, ct);
-            }
-            await session.Idempotency.AddAsync(new(scope, context.IdempotencyKey, fingerprint, [job.Id]), ct);
-            return job;
-        }, cancellationToken);
+        return new PrintSnapshot(template, game.TemplateParameters, blanks.Select(b => new PrintableBlank(b, teamNames[b.TeamId])), printableTasks);
     }
+
     private static async Task<PrintJob> RestoreSubmissionAsync(IMaterialsSession session, IdempotencyRecord prior, CancellationToken cancellationToken)
     {
         var original = await session.PrintJobs.FindAsync(prior.ResourceIds.Single(), cancellationToken) ?? throw new InvalidOperationException("Missing replay print job.");

@@ -537,3 +537,13 @@ it('reads a spare copy without queueing the photo and requires explicit manual s
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/receipts/manual',
     body: { teamId: 'team', taskId: 'task', blankId: 'blank', imageBase64: 'AA==', legibilityConfirmed: true } });
 });
+
+it('requests the selected team PDF for the tournament without issuing new blanks', async () => {
+  const { props, api, queue } = context('admin');
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  render(<Printing {...props}/>);
+  fireEvent.change(screen.getByLabelText('Команда'), { target: { value: 'team' } });
+  fireEvent.click(screen.getByText('Скачать PDF команды за турнир'));
+  await waitFor(() => expect(api.artifact).toHaveBeenCalledWith('materials', '/tournament-pdf?gameId=game&teamId=team'));
+  expect(queue.enqueue).not.toHaveBeenCalled();
+});

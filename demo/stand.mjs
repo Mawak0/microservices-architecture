@@ -48,6 +48,18 @@ async function route(req,res){
  if(p==='/vendor/jsqr.js'){res.writeHead(200,{'content-type':'text/javascript'});return res.end(await readFile(join(root,'demo/node_modules/jsqr/dist/jsQR.js')));}
  if(p==='/auth/introspect')return send(res,200,{active:!!roles[b.token],userId:b.token,roles:roles[b.token]||[]});
  if(p==='/clock')return send(res,200,{now:new Date().toISOString()});
+ const plan = p.match(/^\/games\/([^/]+)\/teams\/([^/]+)\/print-plan$/);
+ if(plan){
+   const selected=game(plan[1]);
+   const team=selected && teamsOf(selected).find(t=>t.id===plan[2]);
+   if(!team)return send(res,404,{});
+   const key=team.tournamentTeamId??team.id;
+   const games=state.games.filter(g=>g.tournamentId===selected.tournamentId).reverse().map(g=>{
+     const member=teamsOf(g).find(t=>(t.tournamentTeamId??t.id)===key);
+     return {gameId:g.id,teamId:member?.id};
+   });
+   return send(res,200,{tournamentId:selected.tournamentId,games});
+ }
  if(p.startsWith('/games/')){const g=game(p.split('/')[2]);if(g)return send(res,200,gameProfile(g));}
  if(p.startsWith('/teams/')){
   const id = p.split('/')[2];
@@ -71,8 +83,14 @@ async function route(req,res){
  if(p==='/demo/game'&&req.method==='POST'){
   if(!['bonuses','domino','tic-tac-toe'].includes(b.system))return send(res,422,{message:'Выберите игру'});
   if(b.materialSettings && (['answerBlankCount','taskCardCount'].some(key=>!Number.isSafeInteger(b.materialSettings[key])||b.materialSettings[key]<0||b.materialSettings[key]>10000)||typeof b.materialSettings.taskCardsShared!=='boolean'))return send(res,422,{message:'Неверные настройки комплекта'});
-  const teams = teamNames.map(name => ({ id: randomUUID(), name }));
-  const g={id:randomUUID(),teamId:teams[0].id,name:b.name||'Живая демонстрация',teamName:teams[0].name,teams,system:b.system,status:'running',tournamentId:randomUUID(),admissionVersion:1,lateSubmissionAllowed:false,submissionDeadline:new Date(Date.now()+86400000).toISOString(),appealDeadline:new Date(Date.now()+86400000).toISOString(),finishDeadline:new Date(Date.now()+86400000).toISOString(),tasks:[1,2,3].map((n)=>({id:randomUUID(),number:String(n),multipleAnswersAllowed:n===3,checkerHint:n===3?"Подходит любое целое от 8 до 10.":null,statement:n===3?"Назовите целое число между 7 и 11":`Вычислите ${n+1} + ${n+2}`,referenceAnswer:String(2*n+3)}))};
+  const previous = b.tournamentGameId && game(b.tournamentGameId);
+  if (b.tournamentGameId && !previous) return send(res,404,{});
+  const teams = teamNames.map((name, i) => {
+    const earlier = previous && teamsOf(previous)[i];
+    const id = randomUUID();
+    return { id, name, tournamentTeamId: earlier?.tournamentTeamId ?? earlier?.id ?? id };
+  });
+  const g={id:randomUUID(),teamId:teams[0].id,name:b.name||'Живая демонстрация',teamName:teams[0].name,teams,system:b.system,status:'running',tournamentId:previous?.tournamentId??randomUUID(),admissionVersion:1,lateSubmissionAllowed:false,submissionDeadline:new Date(Date.now()+86400000).toISOString(),appealDeadline:new Date(Date.now()+86400000).toISOString(),finishDeadline:new Date(Date.now()+86400000).toISOString(),tasks:[1,2,3].map((n)=>({id:randomUUID(),number:String(n),multipleAnswersAllowed:n===3,checkerHint:n===3?"Подходит любое целое от 8 до 10.":null,statement:n===3?"Назовите целое число между 7 и 11":`Вычислите ${n+1} + ${n+2}`,referenceAnswer:String(2*n+3)}))};
   if(b.materialSettings)g.materialSettings={answerBlankCount:b.materialSettings.answerBlankCount,taskCardCount:b.materialSettings.taskCardCount,taskCardsShared:b.materialSettings.taskCardsShared};
   state.games.unshift(g);await save();await ok('intake','/intake-sessions/'+g.id,'PUT',{admissionVersion:1});await ok('review','/appeal-quotas/'+g.id,'PUT',{limit:2},'admin');return send(res,201,g);
  }

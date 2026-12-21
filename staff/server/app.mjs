@@ -4,9 +4,9 @@ import { Sessions } from './session.mjs';
 import { belongsToGame, directoryContains } from './game-access.mjs';
 
 const routes = {
-  materials: new Set(['blanks', 'kits', 'print-jobs', 'operations']),
+  materials: new Set(['tournament-pdf', 'blanks', 'kits', 'print-jobs', 'operations']),
   intake: new Set(['receipts', 'operations']),
-  review: new Set(['rechecks', 'checks', 'review-queues', 'appeals', 'appeal-quotas', 'retakes', 'operations']),
+  review: new Set(['task-statistics', 'rechecks', 'checks', 'review-queues', 'appeals', 'appeal-quotas', 'retakes', 'operations']),
 };
 const forwardedRequestHeaders = ['content-type', 'idempotency-key', 'assignment-token', 'if-none-match'];
 const forwardedResponseHeaders = ['content-type', 'operation-id', 'operation-location', 'operation-status',
@@ -137,7 +137,8 @@ export function app(config, identity, { send = fetch, read = readFile, root = 'd
         if (access.status === 401) throw new RequestError(401, 'UNAUTHENTICATED');
         if (access.status === 403) throw new RequestError(403, 'GAME_ACCESS_DENIED');
         if (!access.ok) throw new RequestError(503, 'DIRECTORY_UNAVAILABLE');
-        if (!directoryContains(await access.json(), gameId))
+        const directoryData = await access.json();
+        if (!directoryContains(directoryData, gameId))
           throw new RequestError(403, 'GAME_ACCESS_DENIED');
 
         const serviceBase = config.services[service].replace(/\/?$/, '/');
@@ -156,6 +157,18 @@ export function app(config, identity, { send = fetch, read = readFile, root = 'd
             return result.ok ? await result.json() : undefined;
           });
           if (!allowed) throw new RequestError(403, 'GAME_ACCESS_DENIED');
+          if (service === 'materials' && segment === 'tournament-pdf') {
+            const tournament = directoryData.tournaments.find(t => t.games.some(g => g.id === gameId));
+            const teams = url.searchParams.getAll('teamId');
+            const selected = tournament?.games.find(g => g.id === gameId);
+            if (method !== 'GET' || rest.length || !tournament?.id || teams.length !== 1 ||
+                !selected.teams?.some(team => team.id === teams[0]))
+              throw new RequestError(403, 'GAME_ACCESS_DENIED');
+            // Never forward the browser's tournament or allow-list.
+            const params = new URLSearchParams({ gameId, teamId: teams[0], tournamentId: tournament.id });
+            for (const game of tournament.games) params.append('allowedGame', game.id);
+            destination.search = params.toString();
+          }
           for (const name of forwardedRequestHeaders)
             if (request.headers[name]) headers.set(name, request.headers[name]);
         }

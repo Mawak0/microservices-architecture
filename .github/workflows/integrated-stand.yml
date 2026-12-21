@@ -64,10 +64,13 @@ jobs:
         run: |
           node demo/smoke.mjs
           node demo/quality-smoke.mjs
+          node demo/tournament-smoke.mjs
       - name: Verify two bursts of 500 concurrent photo reads against Redis
         run: node demo/photo-load.mjs
       - name: Record durable identities and objects
         run: node demo/restart-smoke.mjs before
+      - name: Recreate only Review and check migration rollback in all three databases
+        run: bash deploy/test-upgrade.sh
       - name: Verify isolation
         run: node demo/storage-isolation.mjs --compose
       - name: Submit while the checking service is unavailable

@@ -71,7 +71,7 @@ it('exchanges the code once and proxies only data for the current user and sessi
     }
     if (url === env.STAFF_DIRECTORY_URL) {
       expect(options.headers.Authorization).toBe('Bearer observer-token');
-      return Response.json({ tournaments: [{ games: allowed ? [{ id: 'game' }, { id: 'other-game' }] : [] }] });
+      return Response.json({ tournaments: [{ id: 'cup', games: allowed ? [{ id: 'game', teams: [{ id: 'alpha' }] }, { id: 'other-game' }] : [] }] });
     }
     if (String(url) === 'http://intake/receipts?gameId=game') {
       expect(options.headers.get('Authorization')).toBe('Bearer observer-token');
@@ -121,6 +121,12 @@ it('exchanges the code once and proxies only data for the current user and sessi
     expect((await call('/api/intake/receipts', { headers: { ...headers, 'X-Staff-Actor': 'ivan' } })).status).toBe(409);
     expect((await call('/api/review/integrations/receipts', { headers })).status).toBe(404);
     expect((await call('/api/intake/receipts', { method: 'POST', headers: { Cookie } })).status).toBe(403);
+    const bundle = '/api/materials/tournament-pdf?gameId=game&teamId=';
+    expect((await call(bundle + 'unlisted', { headers })).status).toBe(403);
+    await call(bundle + 'alpha&allowedGame=forged&tournamentId=other', { headers });
+    expect(String(send.mock.calls.at(-1)[0])).toBe(
+      'http://materials/tournament-pdf?gameId=game&teamId=alpha&tournamentId=cup&allowedGame=game&allowedGame=other-game');
+    expect((await call('/api/review/task-statistics?gameId=other-game', { headers })).status).toBe(403);
     const cached = await call('/api/intake/receipts?gameId=game', { headers: { ...headers, 'If-None-Match': '"scope"' } });
     expect(cached.status).toBe(304);
     expect(cached.headers.get('vary')).toMatch(/Cookie/);

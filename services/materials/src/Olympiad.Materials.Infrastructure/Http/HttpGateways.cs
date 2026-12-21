@@ -81,3 +81,9 @@ public sealed class HttpEventPublisher(DependencyClient client) : IEventPublishe
         await client.PostAsync<JsonElement>("events", new { message.EventId, message.Type, message.OccurredAt, message.AggregateId, data }, cancellationToken);
     }
 }
+
+public sealed class HttpPrintProgramme(DependencyClient client) : IPrintProgramme
+{
+    public Task<PrintProgramme> GetAsync(string gameId, string teamId, CancellationToken ct) =>
+        client.GetAsync<PrintProgramme>($"games/{Uri.EscapeDataString(gameId)}/teams/{Uri.EscapeDataString(teamId)}/print-plan", ct);
+}

@@ -451,3 +451,18 @@ it('binds the confirmed recheck to the preview and reason', async () => {
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/rechecks',
     body: { gameId: 'g', taskId: 'task', selection: 'snapshot', reason: 'Второе решение' } });
 });
+
+it('shows task totals for administrators including unattempted tasks', async () => {
+  const { props, api } = context();
+  props.game.tasks.push({ id: 'unused', number: '4' });
+  const read = api.read.getMockImplementation()!;
+  api.read.mockImplementation((service, path) => path.startsWith('/task-statistics')
+    ? Promise.resolve(page([{ taskId: 'task', attempts: 2, correct: 1, pending: 1, successRate: .5 }]))
+    : read(service, path));
+  render(<Administration {...props}/>);
+  const table = await screen.findByRole('table');
+  expect(within(table).getByText('50%')).toBeDefined();
+  expect(within(table).getByText('—')).toBeDefined();
+  fireEvent.click(screen.getByText('Обновить статистику'));
+  await waitFor(() => expect(api.read.mock.calls.filter(([, path]) => path === '/task-statistics?gameId=g')).toHaveLength(2));
+});

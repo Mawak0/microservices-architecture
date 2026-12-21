@@ -31,6 +31,16 @@ internal static class MaterialEndpoints
             var request = await Transport.ReadAsync<VerificationRequest>(http);
             return Results.Ok(Transport.Blank(await queries.VerifyAsync(http.Actor(), Transport.Required(request.QrToken), http.RequestAborted)));
         });
+        app.MapGet("/tournament-pdf", async (HttpContext http, TournamentPdf handler) =>
+        {
+            var q = http.Request.Query;
+            string Single(string name) => Transport.Required(q[name].Count == 1 ? q[name].ToString() : null);
+            var team = new GameTeam(Single("gameId"), Single("teamId"));
+            var data = await handler.ExecuteAsync(http.Actor(), team, Single("tournamentId"),
+                q["allowedGame"].Select(id => Transport.Required(id)).ToHashSet(), http.RequestAborted);
+            http.Response.Headers.CacheControl = "private, no-store";
+            return Results.File(data, "application/pdf", "tournament.pdf");
+        });
         app.MapPost("/print-jobs", async (HttpContext http, CreatePrintJob handler) =>
         {
             http.Actor().Require(MaterialPermission.Print);

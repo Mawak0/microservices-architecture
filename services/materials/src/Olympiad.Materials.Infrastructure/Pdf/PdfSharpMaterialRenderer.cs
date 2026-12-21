@@ -8,15 +8,25 @@ using System.Globalization;
 namespace Olympiad.Materials.Infrastructure.Pdf;
 
 /// <summary>Renders a closed, public projection. No game-specific branches or task-catalog access.</summary>
-public sealed class PdfSharpMaterialRenderer : IPdfRenderer
+public sealed class PdfSharpMaterialRenderer : IPdfRenderer, ICombinedPdf
 {
     private static readonly System.Diagnostics.ActivitySource Operations = new("Olympiad.Operations");
-    public Task<byte[]> RenderAsync(PrintSnapshot snapshot, CancellationToken cancellationToken)
+    public Task<byte[]> RenderAsync(PrintSnapshot snapshot, CancellationToken cancellationToken) =>
+        RenderAsync([snapshot], cancellationToken);
+
+    public Task<byte[]> RenderAsync(IReadOnlyList<PrintSnapshot> sections, CancellationToken cancellationToken)
     {
         using var sample = Operations.StartActivity("pdf.render");
         using var document = new PdfDocument();
         document.Info.Title = "Olympiad — материалы игры";
         document.Info.Creator = "Olympiad Materials";
+        foreach (var snapshot in sections) Append(document, snapshot, cancellationToken);
+        using var stream = new MemoryStream(); document.Save(stream, false);
+        return Task.FromResult(stream.ToArray());
+    }
+
+    private static void Append(PdfDocument document, PrintSnapshot snapshot, CancellationToken cancellationToken)
+    {
         foreach (var blank in snapshot.Blanks)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -30,8 +40,6 @@ public sealed class PdfSharpMaterialRenderer : IPdfRenderer
             using var sheet = new Sheet(document, allowPageBreaks: true);
             foreach (var block in snapshot.Template.TaskSheet) DrawBlock(sheet, block, snapshot, null, task);
         }
-        using var stream = new MemoryStream(); document.Save(stream, false);
-        return Task.FromResult(stream.ToArray());
     }
     private static void DrawBlock(Sheet sheet, TemplateBlock block, PrintSnapshot snapshot, PrintableBlank? blank, PrintableTask? task)
     {
