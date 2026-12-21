@@ -8,6 +8,7 @@ public sealed class PostgresStore
 {
     private static readonly System.Diagnostics.ActivitySource Operations = new("Olympiad.Operations");
     private readonly string connectionString;
+    public int PoolSize { get; }
     public PostgresStore(string connectionString)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
@@ -15,6 +16,9 @@ public sealed class PostgresStore
         var settings = new NpgsqlConnectionStringBuilder(connectionString);
         if (string.IsNullOrWhiteSpace(settings.Host) || string.IsNullOrWhiteSpace(settings.Database))
             throw new ArgumentException("A PostgreSQL host and database are required.", nameof(connectionString));
+        // The three services share one cluster. Respect an explicit operator budget.
+        if (!settings.ShouldSerialize("Maximum Pool Size")) settings.MaxPoolSize = 20;
+        PoolSize = settings.MaxPoolSize;
         this.connectionString = settings.ConnectionString;
     }
     public NpgsqlConnection Open()
@@ -40,7 +44,15 @@ public sealed class PostgresStore
         await command.ExecuteNonQueryAsync(ct);
         await transaction.CommitAsync(ct);
     }
-    public async Task<T> RunAsync<T>(Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<T>> action, CancellationToken ct)
+    public Task<T> RunAsync<T>(Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<T>> action, CancellationToken ct) =>
+        ExecuteAsync(action, IsolationLevel.Serializable, ct);
+
+    // Only for commands protected by unique constraints and explicit row locks.
+    public Task<T> RunLockedAsync<T>(Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<T>> action, CancellationToken ct) =>
+        ExecuteAsync(action, IsolationLevel.ReadCommitted, ct);
+
+    private async Task<T> ExecuteAsync<T>(Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<T>> action,
+        IsolationLevel isolation, CancellationToken ct)
     {
         using var sample = Operations.StartActivity("postgres.async");
         for (var attempt = 0; ; attempt++)
@@ -49,12 +61,13 @@ public sealed class PostgresStore
             try
             {
                 await using var connection = await OpenAsync(ct);
-                await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                await using var transaction = await connection.BeginTransactionAsync(isolation, ct);
                 var result = await action(connection, transaction, ct);
                 await transaction.CommitAsync(ct);
                 return result;
             }
-            catch (PostgresException ex) when (Retryable(ex, attempt))
+            catch (PostgresException ex) when (Retryable(ex, attempt) ||
+                (isolation == IsolationLevel.ReadCommitted && attempt < 7 && ex.SqlState == PostgresErrorCodes.LockNotAvailable))
             { await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(5, 20) * (attempt + 1)), ct); }
         }
     }

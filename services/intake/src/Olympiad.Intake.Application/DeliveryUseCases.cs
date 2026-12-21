@@ -21,8 +21,14 @@ public sealed class SubmissionFinalizer(IIntakeUnitOfWork store, IImageStorage i
             var session = await tx.Sessions.FindAsync(pending.Blank.GameId, token)
                 ?? throw new IntakeException(IntakeError.IntakeClosed, "Intake is not open.");
             var receipt = Receipt.Accept(pending.ReceiptId, pending.Blank, admission, session, imageRef, now);
-            session.Synchronize(admission, admission.Version, now);
-            await tx.Sessions.SaveAsync(session, token);
+            // Receipt.Accept validated the open session in this serializable transaction.
+            // Closing reads the receipt set and updates the session. A concurrent close
+            // still conflicts, but independent receipts need not rewrite the same row.
+            if (session.AdmissionVersion != admission.Version)
+            {
+                session.Synchronize(admission, admission.Version, now);
+                await tx.Sessions.SaveAsync(session, token);
+            }
             await tx.Receipts.AddAsync(receipt, pending.Image, pending.MediaType, token);
             await tx.Outbox.AddAsync(ReceiptAccepted.From(receipt, Guid.NewGuid().ToString()), token);
             await tx.Operations.SaveAsync(pending.Operation, new(ReceiptId: receipt.Id), token);
