@@ -9,6 +9,17 @@ public sealed class PostgresDatabase : IIntakeUnitOfWork
     private static string Schema { get { using var stream = typeof(PostgresDatabase).Assembly.GetManifestResourceStream("Olympiad.Intake.Infrastructure.PersistenceSchema.sql")!; using var reader = new StreamReader(stream); return reader.ReadToEnd(); } }
 
     private readonly PostgresStore store;
+    // Bound contention on reservation and receipt indexes independently of QR,
+    // storage and gateway concurrency. Session closure never waits on this gate.
+    private readonly SemaphoreSlim submissionWrites = new(2, 2);
+
+    public async Task<T> ExecuteSubmissionAsync<T>(Func<IIntakeTransaction, CancellationToken, Task<T>> action, CancellationToken ct)
+    {
+        await submissionWrites.WaitAsync(ct);
+        try { return await ExecuteAsync(action, ct); }
+        finally { submissionWrites.Release(); }
+    }
+
     public PostgresDatabase(string connectionString) => store = new(connectionString);
     public Task InitializeAsync(CancellationToken ct = default) => store.InitializeAsync(Schema, ct);
 

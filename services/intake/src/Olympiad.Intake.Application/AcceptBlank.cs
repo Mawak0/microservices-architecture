@@ -74,7 +74,7 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
             operation, Guid.NewGuid().ToString(), now.AddSeconds(30));
         for (var attempt = 0; ; attempt++)
         {
-            var result = await store.ExecuteAsync(async (tx, token) =>
+            var result = await store.ExecuteSubmissionAsync(async (tx, token) =>
             {
                 var prior = await tx.Operations.FindAsync(operation, token);
                 if (prior is not null)

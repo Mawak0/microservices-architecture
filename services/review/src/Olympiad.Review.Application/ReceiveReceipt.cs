@@ -35,7 +35,9 @@ public sealed class ReceiveReceipt(ITransactions transactions, IAcceptedReceipts
             }
             var check = AnswerCheck.Create(Guid.NewGuid().ToString(), trusted, reference);
             s.Checks.Save(check); s.Inbox.RememberReceipt(Required.Text(eventId), trusted.Id);
-            s.Completions.Save(s.Completions.Get(trusted.GameId));
+            var completion = s.Completions.Get(trusted.GameId);
+            completion.Synchronize(trusted.AdmissionVersion);
+            s.Completions.Save(completion);
             return new Outcome<CheckView>(CheckView.From(check), true);
         }, cancellationToken);
     }
