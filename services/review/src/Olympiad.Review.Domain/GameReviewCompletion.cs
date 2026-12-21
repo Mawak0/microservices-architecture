@@ -4,6 +4,7 @@ public sealed record CompletionSnapshot(string GameId, int AdmissionVersion,
 public sealed record CompletionAssessment(string GameId, int AdmissionVersion, bool ManifestReceived,
     bool Complete, IReadOnlyList<string> MissingReceiptIds, IReadOnlyList<string> PendingCheckIds,
     IReadOnlyList<string> PendingAppealIds, bool AcceptingSubmissions);
+public sealed record CompletionFacts(long TotalChecks, string[] Missing, string[] Pending, string[] PendingAppeals);
 public sealed class GameReviewCompletion
 {
     private CompletionSnapshot state;
@@ -34,17 +35,23 @@ public sealed class GameReviewCompletion
         IReadOnlyList<AnswerCheck> checks, IReadOnlyList<Appeal> appeals)
     {
         Synchronize(game.AdmissionVersion);
-        // A profile fetched before another request advanced the admission cannot describe that newer manifest.
-        if (state.AdmissionVersion != game.AdmissionVersion)
-            return new(game.Id, game.AdmissionVersion, false, false, [], [], [], game.AcceptingSubmissions(now));
         var missing = state.ReceiptIds?.Except(checks.Select(c => c.Receipt.Id)).ToArray() ?? [];
         var pending = checks.Where(c => c.Verdict is null || c.Retake is not null).Select(c => c.Id).ToArray();
-        var pendingAppeals = appeals.Where(a => !a.Resolved).Select(a => a.Id).ToArray();
+        var appealsPending = appeals.Where(a => !a.Resolved).Select(a => a.Id).ToArray();
+        return Assess(game, now, new CompletionFacts(checks.Count, missing, pending, appealsPending));
+    }
+    public CompletionAssessment Assess(GameProfile game, DateTimeOffset now, CompletionFacts facts)
+    {
+        Synchronize(game.AdmissionVersion);
+        if (state.AdmissionVersion != game.AdmissionVersion)
+            return new(game.Id, game.AdmissionVersion, false, false, [], [], [], game.AcceptingSubmissions(now));
+        var (total, missing, pending, pendingAppeals) = facts;
+        // Both receipt lists are unique. No missing IDs plus equal sizes excludes extra checks.
         var accepting = game.AcceptingSubmissions(now);
         var complete = state.AdmissionVersion == game.AdmissionVersion && state.ReceiptIds is not null && !accepting && missing.Length == 0 &&
             pending.Length == 0 && pendingAppeals.Length == 0 &&
             (!game.AppealsAllowed || now >= game.AppealDeadline) &&
-            checks.All(c => state.ReceiptIds.Contains(c.Receipt.Id));
+            total == state.ReceiptIds.Count;
         return new(game.Id, game.AdmissionVersion, state.ReceiptIds is not null, complete,
             missing, pending, pendingAppeals, accepting);
     }

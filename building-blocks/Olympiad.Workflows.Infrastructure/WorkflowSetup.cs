@@ -17,6 +17,8 @@ public static class WorkflowSetup
 {
     public static void AddWorkflows(this IServiceCollection services,string connectionString,HttpWorkflowOptions options)
     {
+        if (options.Parallelism is < 1 or > 8)
+            throw new ArgumentOutOfRangeException(nameof(options), "Workflow parallelism must be between 1 and 8.");
         if(options.Lease<=TimeSpan.Zero||options.CheckpointTimeout<=TimeSpan.Zero||options.RetryBase<=TimeSpan.Zero||options.RetryMaximum<options.RetryBase)
             throw new ArgumentException("Configure positive workflow durations and a bounded retry interval.");
         services.AddSingleton(options); services.AddSingleton(TimeProvider.System);

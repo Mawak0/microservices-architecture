@@ -27,7 +27,7 @@ public sealed class SubmissionFinalizer(IIntakeUnitOfWork store, IImageStorage i
         // Acceptance is timed at final confirmation, after durable upload. Permission and team admission are refreshed.
         var admission = await games.GetAsync(pending.Blank.GameId, ct);
         (await teams.GetAsync(pending.Blank.TeamId, ct)).RequireEligible(pending.Blank);
-        return await store.ExecuteAsync(async (tx, token) =>
+        return await store.ExecuteSubmissionAsync(async (tx, token) =>
         {
             var existing = await tx.Receipts.FindAsync(pending.ReceiptId, token);
             if (existing is not null) return existing;
@@ -38,8 +38,14 @@ public sealed class SubmissionFinalizer(IIntakeUnitOfWork store, IImageStorage i
             // Refresh time after the transaction starts (including serialization retries and reads).
             var now = await clock.NowAsync(token);
             var receipt = Receipt.Accept(pending.ReceiptId, pending.Blank, admission, session, imageRef, now);
-            session.Synchronize(admission, admission.Version, now);
-            await tx.Sessions.SaveAsync(session, token);
+            // Receipt.Accept validated the open session in this serializable transaction.
+            // Closing reads the receipt set and updates the session. A concurrent close
+            // still conflicts, but independent receipts need not rewrite the same row.
+            if (session.AdmissionVersion != admission.Version)
+            {
+                session.Synchronize(admission, admission.Version, now);
+                await tx.Sessions.SaveAsync(session, token);
+            }
             await tx.Receipts.AddAsync(receipt, pending.Image, pending.MediaType, token);
             await tx.Outbox.AddAsync(ReceiptAccepted.From(receipt, Guid.NewGuid().ToString()) with
                 {OperationId=pending.Operation.WorkflowId,ProcessVersion=pending.Operation.WorkflowVersion}, token);

@@ -93,5 +93,7 @@ public interface IIntakeTransaction
 }
 public interface IIntakeUnitOfWork
 {
+    Task<T> ExecuteSubmissionAsync<T>(Func<IIntakeTransaction, CancellationToken, Task<T>> action, CancellationToken ct) =>
+        ExecuteAsync(action, ct);
     Task<T> ExecuteAsync<T>(Func<IIntakeTransaction, CancellationToken, Task<T>> action, CancellationToken cancellationToken);
 }

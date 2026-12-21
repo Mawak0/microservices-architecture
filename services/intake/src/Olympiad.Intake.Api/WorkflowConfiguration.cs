@@ -20,6 +20,7 @@ internal static class WorkflowConfiguration
                 ? await store.ExecuteAsync(async (session, ct) =>
                     (await session.Receipts.FindAsync(receiptId, ct))?.Blank.GameId, context.RequestAborted)
                 : OperationGame.FromRequest(context, body),
+            Parallelism = builder.Configuration.GetValue("Workflows:Parallelism", 4),
             RunInBackground = path => path is "/receipts" or "/receipts/manual",
             ValidateBeforeAccept = (context, body) =>
             {
