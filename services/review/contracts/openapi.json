@@ -1781,6 +1781,100 @@
           }
         ]
       }
+    },
+    "/task-statistics": {
+      "get": {
+        "operationId": "taskStatistics",
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Число попыток, проверенных и верных ответов по задачам игры",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "taskId",
+                          "attempts",
+                          "decided",
+                          "pending",
+                          "correct",
+                          "successRate"
+                        ],
+                        "properties": {
+                          "taskId": {
+                            "type": "string"
+                          },
+                          "attempts": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "decided": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "pending": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "correct": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "successRate": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "409": {
+            "description": "Конфликт состояния"
+          },
+          "422": {
+            "description": "Ошибка проверки запроса"
+          }
+        },
+        "parameters": [
+          {
+            "name": "gameId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query"
+          },
+          {
+            "name": "taskId",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query"
+          }
+        ]
+      }
     }
   },
   "components": {
