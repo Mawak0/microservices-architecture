@@ -27,9 +27,9 @@ public sealed class ReviewCompletion(ITransactions transactions, IGameProfiles g
     private static CompletionAssessment Assess(IReviewSession s, GameProfile game, DateTimeOffset now)
     {
         var completion = s.Completions.Get(game.Id);
-        var checks = s.Checks.ForGame(game.Id);
-        var appeals = s.Appeals.ForGame(game.Id);
-        var assessment = completion.Assess(game, now, checks, appeals);
+        completion.Synchronize(game.AdmissionVersion);
+        var facts = s.Completions.Facts(game.Id, completion.Snapshot().ReceiptIds);
+        var assessment = completion.Assess(game, now, facts);
         if (completion.MarkPublished(assessment))
             s.Events.Add(new(Guid.NewGuid().ToString(), "AllChecksCompleted", now, game.Id,
                 new CompletionEventData(game.Id, game.AdmissionVersion, completion.Snapshot().ReceiptIds!)));

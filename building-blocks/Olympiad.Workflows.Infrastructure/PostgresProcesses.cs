@@ -27,7 +27,31 @@ public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
           status TEXT NOT NULL, attempt INTEGER NOT NULL, error TEXT, recorded_at TIMESTAMPTZ NOT NULL);
         """, ct);
 
-    public Task<ProcessSnapshot> AcceptAsync(Process process, CancellationToken ct, Action? validateNew = null) => database.RunAsync(async (connection, transaction, token) =>
+    // Bound writers waiting for durable admission so workers can still borrow connections.
+    private readonly SemaphoreSlim admissions = new(Math.Max(1, database.PoolSize - 4));
+    private readonly SemaphoreSlim checkpointWrites = new(1, 1);
+
+    // Keep local checkpoint writers from repeatedly invalidating each other's
+    // serializable snapshots. PostgreSQL still protects the cross-replica race.
+    private async Task<bool> WriteCheckpointAsync(Func<NpgsqlConnection, NpgsqlTransaction, CancellationToken, Task<bool>> write,
+        CancellationToken ct)
+    {
+        await checkpointWrites.WaitAsync(ct);
+        try { return await database.RunAsync(write, ct); }
+        finally { checkpointWrites.Release(); }
+    }
+
+    public async Task<ProcessSnapshot> AcceptAsync(Process process, CancellationToken ct, Action? validateNew = null)
+    {
+        await admissions.WaitAsync(ct);
+        try { return await AcceptLockedAsync(process, ct, validateNew); }
+        finally { admissions.Release(); }
+    }
+
+    // The unique operation key serializes admission. A fresh statement snapshot sees
+    // the winner of ON CONFLICT, and FOR UPDATE protects replay and game binding.
+    private Task<ProcessSnapshot> AcceptLockedAsync(Process process, CancellationToken ct, Action? validateNew) =>
+        database.RunLockedAsync(async (connection, transaction, token) =>
     {
         var state = process.Snapshot;
         bool inserted;
@@ -53,7 +77,7 @@ public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
         return await ReadAsync(command,ct);
     }
     public Task<ProcessSnapshot?> ClaimAsync(string? id,string worker,DateTimeOffset now,TimeSpan lease,CancellationToken ct) =>
-        database.RunAsync<ProcessSnapshot?>(async (connection,transaction,token) =>
+        database.RunLockedAsync<ProcessSnapshot?>(async (connection,transaction,token) =>
         {
             await using var command=Command(connection,transaction,"""
                 SELECT snapshot FROM processes WHERE (@id IS NULL OR id=@id) AND status NOT IN ('Completed','Failed')
@@ -68,10 +92,24 @@ public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
         },ct);
 
     public Task FinishAsync(string id,string worker,Execution execution,DateTimeOffset now,TimeSpan retry,TimeSpan timeout,CancellationToken ct) =>
-        database.RunAsync(async (connection,transaction,token) =>
+        FinishCoreAsync(id, worker, execution, now, retry, timeout, false, ct);
+
+    public Task FinishIndependentAsync(string id, string worker, Execution execution, DateTimeOffset now, TimeSpan retry,
+        TimeSpan timeout, CancellationToken ct) => FinishCoreAsync(id, worker, execution, now, retry, timeout, true, ct);
+
+    private Task FinishCoreAsync(string id, string worker, Execution execution, DateTimeOffset now, TimeSpan retry,
+        TimeSpan timeout, bool independent, CancellationToken ct)
+    {
+        // A checkpoint can arrive before its process records the resource ID. Preserve
+        // serializable isolation on both sides of that handshake, including old writers.
+        return independent ? database.RunLockedAsync<bool>(Finish, ct) : WriteCheckpointAsync(Finish, ct);
+
+        async Task<bool> Finish(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
         {
             var process=await LoadOwnedAsync(connection,transaction,id,worker,now,token);
             if(process is null) return false;
+            if (independent && process.Snapshot.Checkpoint is not null)
+                throw new InvalidOperationException("Checkpoint workflow cannot finish independently.");
             if(execution.Retryable) process.Retry(worker,execution.Error??"DEPENDENCY_UNAVAILABLE",now,retry);
             else if(execution.Result.StatusCode>=400)
                 process.Reject(worker,execution.Result,execution.Error??"BUSINESS_REJECTED",execution.Compensate,now);
@@ -89,9 +127,10 @@ public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
                 else process.Succeed(worker,execution.Result,confirmed,now,timeout);
             }
             await SaveAsync(connection,transaction,process,now,token); return true;
-        },ct);
+        }
+    }
 
-    public Task CompensatedAsync(string id,string worker,DateTimeOffset now,CancellationToken ct) => database.RunAsync(async (connection,transaction,token) =>
+    public Task CompensatedAsync(string id,string worker,DateTimeOffset now,CancellationToken ct) => database.RunLockedAsync(async (connection,transaction,token) =>
     {
         var process=await LoadOwnedAsync(connection,transaction,id,worker,now,token);
         if(process is null) return false;
@@ -108,7 +147,7 @@ public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
         await ConfirmAsync(point,resource,ct);
     }
     public Task RejectCheckpointAsync(string point,string resource,string error,CancellationToken ct) => RecordCheckpointAsync(point,resource,error,ct);
-    private Task RecordCheckpointAsync(string point,string resource,string? error,CancellationToken ct) => database.RunAsync(async (connection,transaction,token) =>
+    private Task RecordCheckpointAsync(string point,string resource,string? error,CancellationToken ct) => WriteCheckpointAsync(async (connection,transaction,token) =>
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(point); ArgumentException.ThrowIfNullOrWhiteSpace(resource);
         await using(var record=Command(connection,transaction,"INSERT INTO process_checkpoints(checkpoint,resource_id,error) VALUES(@point,@resource,@error) ON CONFLICT DO NOTHING",("point",point),("resource",resource),("error",error)))

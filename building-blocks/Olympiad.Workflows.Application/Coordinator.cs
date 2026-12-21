@@ -15,6 +15,9 @@ public interface IProcessStore
     Task<ProcessSnapshot?> FindAsync(string id, string actorId, CancellationToken cancellationToken);
     Task<ProcessSnapshot?> ClaimAsync(string? id, string token, DateTimeOffset now, TimeSpan lease, CancellationToken cancellationToken);
     Task FinishAsync(string id, string token, Execution execution, DateTimeOffset now, TimeSpan retry, TimeSpan checkpointTimeout, CancellationToken cancellationToken);
+    Task FinishIndependentAsync(string id, string token, Execution execution, DateTimeOffset now, TimeSpan retry,
+        TimeSpan checkpointTimeout, CancellationToken ct) =>
+        FinishAsync(id, token, execution, now, retry, checkpointTimeout, ct);
     Task CompensatedAsync(string id, string token, DateTimeOffset now, CancellationToken cancellationToken);
     Task ConfirmAsync(string checkpoint, string resourceId, CancellationToken cancellationToken);
     Task ConfirmOperationAsync(string operationId, int version, string checkpoint, string resourceId, CancellationToken cancellationToken);
@@ -46,7 +49,10 @@ public sealed class Coordinator(IProcessStore store, ICommandExecutor executor, 
             return true;
         }
         var result = await executor.ExecuteAsync(work, ct);
-        await store.FinishAsync(work.Id, workerToken, result, clock.UtcNow, schedule.Delay(work.Attempts), timing.CheckpointTimeout, ct);
+        if (work.Checkpoint is null)
+            await store.FinishIndependentAsync(work.Id, workerToken, result, clock.UtcNow, schedule.Delay(work.Attempts), timing.CheckpointTimeout, ct);
+        else
+            await store.FinishAsync(work.Id, workerToken, result, clock.UtcNow, schedule.Delay(work.Attempts), timing.CheckpointTimeout, ct);
         return true;
     }
 }
