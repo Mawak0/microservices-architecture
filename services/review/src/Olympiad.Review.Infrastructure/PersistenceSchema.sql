@@ -52,3 +52,53 @@ CREATE INDEX IF NOT EXISTS appeals_check ON appeals(check_id);
 CREATE TABLE IF NOT EXISTS monitoring_baselines (
     profile TEXT NOT NULL, metric TEXT NOT NULL, baseline TEXT NOT NULL,
     PRIMARY KEY (profile, metric));
+
+-- Online-compatible additive projection. Old writers also update it through the trigger.
+CREATE OR REPLACE FUNCTION maintain_task_totals() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    data jsonb;
+    prior integer;
+    current_value integer;
+BEGIN
+    IF TG_OP <> 'INSERT' THEN
+        data := OLD.snapshot::jsonb;
+        prior := (data->>'verdict')::integer;
+    END IF;
+    IF TG_OP <> 'DELETE' THEN
+        data := NEW.snapshot::jsonb;
+        current_value := (data->>'verdict')::integer;
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO task_totals(game_id, task_id, attempts, decided, correct)
+        VALUES(NEW.game_id, data #>> '{receipt,taskId}', 1, (current_value IS NOT NULL)::int,
+               (current_value IS NOT DISTINCT FROM 0)::int)
+        ON CONFLICT(game_id,task_id) DO UPDATE SET attempts=task_totals.attempts+1,
+            decided=task_totals.decided+excluded.decided, correct=task_totals.correct+excluded.correct;
+    ELSIF TG_OP = 'DELETE' OR prior IS DISTINCT FROM current_value THEN
+        UPDATE task_totals SET attempts=attempts-(TG_OP='DELETE')::int,
+            decided=decided+(current_value IS NOT NULL)::int-(prior IS NOT NULL)::int,
+            correct=correct+(current_value IS NOT DISTINCT FROM 0)::int-(prior IS NOT DISTINCT FROM 0)::int
+        WHERE game_id=OLD.game_id AND task_id=data #>> '{receipt,taskId}';
+    END IF;
+    RETURN NULL;
+END $$;
+
+DO $upgrade$
+BEGIN
+    IF to_regclass('task_totals') IS NULL THEN
+        LOCK TABLE checks IN SHARE ROW EXCLUSIVE MODE;
+        CREATE TABLE task_totals (
+            game_id text NOT NULL, task_id text NOT NULL,
+            attempts bigint NOT NULL, decided bigint NOT NULL, correct bigint NOT NULL,
+            PRIMARY KEY(game_id,task_id),
+            CHECK (0 <= correct AND correct <= decided AND decided <= attempts)
+        );
+        -- Verdict.Correct is zero in the persisted CheckSnapshot format.
+        INSERT INTO task_totals
+        SELECT game_id, snapshot::jsonb #>> '{receipt,taskId}', count(*),
+               count(snapshot::jsonb->>'verdict'), count(*) FILTER (WHERE snapshot::jsonb->>'verdict'='0')
+        FROM checks GROUP BY 1,2;
+        CREATE TRIGGER check_task_totals AFTER INSERT OR UPDATE OF snapshot OR DELETE ON checks
+            FOR EACH ROW EXECUTE FUNCTION maintain_task_totals();
+    END IF;
+END $upgrade$;
