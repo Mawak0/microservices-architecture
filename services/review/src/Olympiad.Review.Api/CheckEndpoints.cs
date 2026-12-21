@@ -22,6 +22,16 @@ internal static class CheckEndpoints
             }
             return Transport.Reply(committed);
         }).WithMetadata(new Roles("integration"));
+        app.MapGet("/task-statistics", async (HttpContext c, ITaskStatistics reader) =>
+        {
+            c.Response.Headers.CacheControl = "private, no-store";
+            var query = c.Request.Query;
+            if (query["gameId"].Count != 1 || query["taskId"].Count > 1)
+                throw new DomainFailure("VALIDATION_ERROR", FailureKind.Validation);
+            var task = query.ContainsKey("taskId") ? Required.Text(query["taskId"].ToString()) : null;
+            var items = await reader.Read(Transport.GameQuery(c), task, c.RequestAborted);
+            return Results.Ok(new { items });
+        }).WithMetadata(new Roles("admin"));
         app.MapGet("/checks/{id}/guide", async (string id, HttpContext c, CheckQueries queries, ITaskAnswers tasks) =>
         {
             c.Response.Headers.CacheControl = "private, no-store";

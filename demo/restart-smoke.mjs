@@ -36,6 +36,9 @@ if(process.argv[2]==='before') {
   assert.deepEqual(await api('materials','/blanks/'+expected.blank.id),expected.blank);
   assert.deepEqual(await api('intake','/receipts/'+expected.receipt.id),expected.receipt);
   assert.deepEqual(await api('review','/checks/'+expected.checkId),expected.decision);
+  const stats = await api('review', '/task-statistics?gameId=' + expected.gameId);
+  assert.deepEqual(stats.items, [{ taskId: expected.decision.taskId, attempts: 1, correct: 1, decided: 1,
+    pending: 0, successRate: 1 }]);
   const verified=await api('materials','/blank-verifications','POST',{qrToken:expected.blank.qrToken});
   assert.equal(verified.id,expected.blank.id);
   const cached=await api('materials','/print-jobs','POST',{gameId:expected.gameId,teamId:expected.blank.teamId,
