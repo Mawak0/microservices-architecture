@@ -21,6 +21,21 @@ public sealed class PersistenceAndApplicationTests
         Assert.Null(await fixture.Database.ExecuteAsync((tx, ct) => tx.Outbox.ClaimAsync("worker", fixture.Clock.Now, fixture.Clock.Now.AddSeconds(30), ct), default));
     }
     [Fact]
+    public async Task ReceiptDoesNotRewriteUnchangedGameSession()
+    {
+        using var fixture = new Fixture();
+        await fixture.InitializeAsync();
+        await fixture.OpenGameAsync();
+        await using var db = new Npgsql.NpgsqlConnection(fixture.ConnectionString);
+        await db.OpenAsync();
+        await using var version = new Npgsql.NpgsqlCommand("SELECT xmin::text FROM sessions WHERE game_id='game'", db);
+        var before = Assert.IsType<string>(await version.ExecuteScalarAsync());
+        var result = await fixture.Accept.ExecuteAsync(fixture.Command, new("accept", "one", "body"), default);
+        Assert.Equal(1, result.Receipt.AdmissionVersion);
+        Assert.Equal(before, await version.ExecuteScalarAsync());
+    }
+
+    [Fact]
     public async Task SessionIdempotencyReplaysDuringDependencyOutageAndDetectsChangedBody()
     {
         using var fixture = new Fixture(); await fixture.InitializeAsync();

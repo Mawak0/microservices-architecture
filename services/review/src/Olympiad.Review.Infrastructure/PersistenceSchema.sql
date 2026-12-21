@@ -39,6 +39,14 @@ CREATE TABLE IF NOT EXISTS monitoring_baselines (
     profile TEXT NOT NULL, metric TEXT NOT NULL, baseline TEXT NOT NULL,
     PRIMARY KEY (profile, metric));
 
+-- Only unpublished manifests can advance on a timer. A higher admission resets publication.
+CREATE INDEX IF NOT EXISTS completions_waiting ON completions(game_id) WHERE snapshot::jsonb->>'published'='false' AND snapshot::jsonb->>'receiptIds' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS checks_manifest ON checks(game_id,receipt_id);
+CREATE INDEX IF NOT EXISTS checks_pending_original ON checks(game_id,arrival_order) INCLUDE(id)
+    WHERE snapshot::jsonb->>'originalVerdict' IS NULL;
+CREATE INDEX IF NOT EXISTS appeals_pending_review ON appeals(game_id,arrival_order) INCLUDE(id)
+    WHERE snapshot::jsonb->>'resolved'='false';
+
 -- Online-compatible additive projection. Old writers also update it through the trigger.
 CREATE OR REPLACE FUNCTION maintain_task_totals() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
