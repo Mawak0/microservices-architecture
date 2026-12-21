@@ -8,7 +8,7 @@ intake=$(started intake)
 previous=$("${compose[@]}" ps -q review)
 "${compose[@]}" up -d --no-deps --force-recreate --no-build review
 test "$previous" != "$("${compose[@]}" ps -q review)"
-curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:19183/health/ready
+curl -fsS --retry 30 --retry-all-errors --retry-delay 1 --max-time 4 --retry-max-time 70 http://127.0.0.1:19183/health/ready
 test "$materials" = "$(started materials)"
 test "$intake" = "$(started intake)"
 node demo/restart-smoke.mjs after
