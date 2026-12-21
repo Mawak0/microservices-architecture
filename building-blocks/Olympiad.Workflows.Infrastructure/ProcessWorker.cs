@@ -13,23 +13,34 @@ using Olympiad.Workflows.Domain;
 
 namespace Olympiad.Workflows.Infrastructure;
 
-public sealed class ProcessWorker(Coordinator coordinator,IEnumerable<IProcessProbe> probes,IHostApplicationLifetime lifetime,ILogger<ProcessWorker> logger, Action<string>? pulse = null) : BackgroundService
+public sealed class ProcessWorker(Coordinator coordinator,IEnumerable<IProcessProbe> probes,IHostApplicationLifetime lifetime,ILogger<ProcessWorker> logger, Action<string>? pulse = null, HttpWorkflowOptions? options = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         while(!lifetime.ApplicationStarted.IsCancellationRequested) await Task.Delay(50,ct);
-        while(!ct.IsCancellationRequested)
+        var count = options?.Parallelism ?? 1;
+        await Task.WhenAll(Enumerable.Range(0, count).Select(index => DrainAsync(index, ct)));
+    }
+
+    private async Task DrainAsync(int index, CancellationToken ct)
+    {
+        var name = index == 0 ? nameof(ProcessWorker) : $"{nameof(ProcessWorker)}-{index}";
+        while (!ct.IsCancellationRequested)
         {
-            pulse?.Invoke(nameof(ProcessWorker));
+            pulse?.Invoke(name);
             try
             {
-                foreach (var probe in probes)
+                // Poll each checkpoint source once, regardless of command parallelism.
+                if (index == 0)
                 {
-                    try { await probe.PollAsync(ct); }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-                    catch (Exception exception)
+                    foreach (var probe in probes)
                     {
-                        logger.LogWarning(exception, "Checkpoint probe failed: {Probe}; saved commands can still run", probe.GetType().Name);
+                        try { await probe.PollAsync(ct); }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                        catch (Exception exception)
+                        {
+                            logger.LogWarning(exception, "Checkpoint probe failed: {Probe}; saved commands can still run", probe.GetType().Name);
+                        }
                     }
                 }
                 ct.ThrowIfCancellationRequested();

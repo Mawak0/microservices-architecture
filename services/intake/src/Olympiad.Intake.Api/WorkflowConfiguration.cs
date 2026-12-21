@@ -16,6 +16,7 @@ internal static class WorkflowConfiguration
             CaptureActor=c=> { var actor=(Actor)c.Items[typeof(Actor)]!; return ActorSnapshots.Capture(actor.UserId,actor.Roles); },
             RestoreActor=(c,json)=> { var saved=ActorSnapshots.Read(json); c.Items[typeof(Actor)]=new Actor(saved.Id,saved.Roles.ToHashSet(StringComparer.Ordinal)); },
             Track=(method,path)=>path!="/receipts/status" && path!="/receipts/preview" && method is "POST" or "PUT" or "PATCH" or "DELETE",
+            Parallelism = builder.Configuration.GetValue("Workflows:Parallelism", 4),
             RunInBackground = path => path is "/receipts" or "/receipts/manual",
             ValidateBeforeAccept = (context, body) =>
             {
