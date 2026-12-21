@@ -34,6 +34,7 @@ database.Initialize();
 builder.Services.AddSingleton(database);
 builder.Services.AddSingleton<ITransactions, NpgsqlTransactions>();
 builder.Services.AddSingleton<ICheckPageReader, CheckPageReader>();
+builder.Services.AddSingleton<ITaskStatistics, TaskStatisticsReader>();
 builder.Services.AddSingleton<IAssignmentExpiry, AssignmentExpiry>();
 builder.Services.AddHostedService<BackgroundAssignmentExpiry>();
 builder.Services.AddSingleton<IGameProfiles>(new HttpGameProfiles(Dependency("Games")));
