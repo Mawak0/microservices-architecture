@@ -1,3 +1,4 @@
+import { Icon, Mark, Sheet } from './icons';
 import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, getDirectory, getSession, StaffApi } from './api';
 import { message } from './messages';
@@ -23,6 +24,7 @@ export interface Workstation {
 export interface Area {
   id: string;
   title: string;
+  shortTitle?: string;
   role: string;
   view: ComponentType<Workstation>;
 }
@@ -233,26 +235,37 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
     }
   }
 
-  return <>
-    <header className="topbar">
-      <a className="brand" href="/" onClick={e => { if (captureUnsafe) e.preventDefault(); }}>Кабинет олимпиады</a>
-      <label className="game-picker">Игра
-        <select value={gameId} onChange={e => changeGame(e.target.value)} disabled={sessionExpired || captureUnsafe || games.length === 0}>
+  const role = !visible.length ? 'Сотрудник' : can(actor, 'admin') ? 'Администратор' : can(actor, 'observer') && can(actor, 'checker')
+    ? 'Наблюдатель и проверяющий' : can(actor, 'observer') ? 'Наблюдатель' : 'Проверяющий';
+  const conflicts = jobs.filter(job => job.state === 'conflict').length;
+  const picker = <label className="game-picker"><span>Игра</span>
+        <select aria-label="Игра" value={gameId} onChange={e => changeGame(e.target.value)} disabled={sessionExpired || captureUnsafe || games.length === 0}>
           <option value="" disabled>Выберите игру</option>
           {!sessionExpired && directory.tournaments.map(tournament => <optgroup key={tournament.id} label={tournament.name}>
             {tournament.games.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </optgroup>)}
         </select>
-      </label>
-      <span className="status" role="status">{online ? 'Онлайн' : 'Нет связи'}</span>
-      <button className="quiet" disabled={captureUnsafe} onClick={() => void logout()}>Выйти</button>
+      </label>;
+  return <>
+    <header className="topbar">
+      <div className="bar">
+        <div className="brand"><Mark/>Олимпиада<span>{role}</span></div>
+        {game && picker}
+        <span className={online ? 'status' : 'status offline'} role="status">{online ? 'Онлайн' : 'Нет связи'}</span>
+        <button className="plain logout" disabled={captureUnsafe} onClick={() => void logout()} aria-label="Выйти" title="Выйти">
+          <Icon name="exit"/><span>Выйти</span>
+        </button>
+      </div>
+      {visible.length > 1 && <nav aria-label="Рабочие места">
+        {visible.map(area => <button key={area.id} disabled={sessionExpired || captureUnsafe} onClick={() => { if (!sessionExpired && !captureUnsafe) open(area.id); }}
+          aria-label={area.title} aria-current={active?.id === area.id ? 'page' : undefined}>
+          <Icon name={area.id}/>
+          {area.shortTitle ? <><span className="full-title">{area.title}</span><span className="short-title">{area.shortTitle}</span></> : area.title}
+        </button>)}
+      </nav>}
     </header>
     <div className="layout">
-      <nav aria-label="Рабочие места">
-        {visible.map(area => <button key={area.id} disabled={sessionExpired || captureUnsafe} onClick={() => { if (!sessionExpired && !captureUnsafe) open(area.id); }}
-          aria-current={active?.id === area.id ? 'page' : undefined}>{area.title}</button>)}
-      </nav>
-      <main className="content">
+      <main className={'content ' + (active?.id ?? '')}>
         {failure && <p role="alert">{failure}</p>}
         {revoked && captureUnsafe && <p role="alert">Доступ к игре изменился. Сначала завершите сохранение снимка на устройстве.</p>}
         {sessionExpired && captureUnsafe && <p role="alert">Сеанс изменился. Сначала завершите сохранение снимка на устройстве.</p>}
@@ -260,14 +273,17 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
           : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
               game={game} games={games} api={gameApi} queue={queue} drafts={store} jobs={gameJobs}
               online={online && !sessionExpired && !revoked} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe} verifyIdentity={verifyIdentity}/>
-            : active ? <section className="panel stack">
+            : active ? <section className="panel start">
+                <Sheet review={active.id !== 'observer'}/>
                 <h1>{active.title}</h1>
-                <p>{games.length > 0 ? 'Выберите игру в верхней панели.' : 'Нет доступных игр.'}</p>
+                {games.length > 0 ? picker : <p>Нет доступных игр.</p>}
               </section>
               : <h1>Нет доступных разделов</h1>}
-        {!sessionExpired && <details className="outbox">
-          <summary>Отправка · {jobs.filter(pendingJob).length}</summary>
-          {jobs.length === 0 ? <p>Очередь пуста.</p> : <ul>
+        {!sessionExpired && jobs.length > 0 && <details className="outbox">
+          <summary><span>Отправка · {jobs.filter(pendingJob).length}</span>
+            {conflicts > 0 && <strong role="alert">Ошибки · {conflicts}</strong>}
+          </summary>
+          <ul className="records">
             {jobs.slice().reverse().map(job => <li key={job.key}>
               <span>{job.label} · {labels[job.state]} {job.error && '· ' + message(job.error)}</span>
               {canRetryPhoto(job) && !sessionExpired && games.some(game => game.id === job.gameId) &&
@@ -275,7 +291,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
               {!pendingJob(job) && <button className="quiet"
                 onClick={() => void removeJob(job)}>Убрать</button>}
             </li>)}
-          </ul>}
+          </ul>
         </details>}
       </main>
     </div>

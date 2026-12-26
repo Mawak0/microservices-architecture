@@ -21,11 +21,11 @@ export function Rechecks({ api, game, online, queue, jobs }: Props) {
     try {
       await queue.enqueue(game.id, 'Массовая перепроверка', { service: 'review', path: '/rechecks',
         body: { gameId: game.id, taskId: task, reason: reason.trim(), selection: preview.selection } });
-      explain(''); tell('Запрос сохранён. Статус запуска доступен в операциях.');
+      explain(''); tell('Запрос сохранён. Статус виден в разделе «Отправка».');
       await queue.flush();
     } catch (e) { tell(message(e)); } finally { lock(false); result.reload(); }
   }
-  return <details className="panel"><summary>Перепроверка по задаче</summary>
+  return <details><summary>Перепроверка по задаче</summary>
     <p>Работы вернутся в очередь жюри. Квота апелляций не изменится.</p>
     <label>Задача для перепроверки<select disabled={busy} value={task} onChange={e => {
       select(e.target.value); tell(''); explain('');

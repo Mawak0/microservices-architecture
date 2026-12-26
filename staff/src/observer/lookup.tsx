@@ -9,18 +9,27 @@ interface ReviewCase { id: string; receiptId: string; gameId: string; teamId: st
 interface AppealPermission { allowed: boolean; remaining: number; code?: string }
 interface Selection { receipt: Receipt; attempt: number }
 
-export function Subjects({ game, team, task, setTeam, setTask, disabled }: { game: Game; team: string; task: string;
-  setTeam(team: string): void; setTask(task: string): void; disabled?: boolean }) {
+type Filters = { game: Game; team: string; task: string; setTeam(team: string): void; setTask(task: string): void; disabled?: boolean };
+
+export function Subjects({ game, team, task, setTeam, setTask, disabled }: Filters) {
   return <>
-    <label>Команда<select value={team} disabled={disabled} onChange={e => setTeam(e.target.value)}>
+    <TeamField {...{ game, team, setTeam, disabled }}/>
+    <TaskField {...{ game, task, setTask, disabled }}/>
+  </>;
+}
+
+export function TeamField({ game, team, setTeam, disabled }: Pick<Filters, 'game' | 'team' | 'setTeam' | 'disabled'>) {
+  return <label>Команда<select value={team} disabled={disabled} onChange={e => setTeam(e.target.value)}>
       <option value="">Все команды</option>
       {game.teams.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-    </select></label>
-    <label>Задача<select value={task} disabled={disabled} onChange={e => setTask(e.target.value)}>
+    </select></label>;
+}
+
+export function TaskField({ game, task, setTask, disabled }: Pick<Filters, 'game' | 'task' | 'setTask' | 'disabled'>) {
+  return <label>Задача<select value={task} disabled={disabled} onChange={e => setTask(e.target.value)}>
       <option value="">Все задачи</option>
       {game.tasks.map(item => <option key={item.id} value={item.id}>{item.number}</option>)}
-    </select></label>
-  </>;
+    </select></label>;
 }
 
 export function Lookup({ game, api, queue, online, jobs }: Workstation) {
@@ -87,7 +96,7 @@ export function Lookup({ game, api, queue, online, jobs }: Workstation) {
   }
 
   return <section className="panel stack">
-    <h2>Журнал приёма</h2>
+    <h2>Принятые бланки</h2>
     <div className="row">
       <Subjects game={game} team={team} task={task} disabled={saving}
         setTeam={value => changeFilter(() => { setTeam(value); setOffset(0); })}
@@ -101,9 +110,13 @@ export function Lookup({ game, api, queue, online, jobs }: Workstation) {
     {!list.data && !list.error && <p role="status">Загрузка журнала…</p>}
     {list.data?.items.length === 0 ? <p>Нет принятых бланков.</p> : <ul className="records">
       {list.data?.items.map(item => <li key={item.id}>
-        <span>{teamName(item)} · задача {item.taskNumber} · бланк {item.blankId}</span>
+        <div className="receipt">
+          {teamName(item)} · задача {item.taskNumber}
+          <details><summary>ID бланка</summary><small>{item.blankId}</small></details>
+        </div>
         <time dateTime={item.acceptedAt}>{new Date(item.acceptedAt).toLocaleTimeString('ru-RU')}</time>
-        <button className="quiet" disabled={saving} onClick={() => findCase(item)}>Апелляция</button>
+        {game.capabilities?.appealsAllowed !== false &&
+          <button className="quiet" disabled={saving} onClick={() => findCase(item)}>Апелляция</button>}
       </li>)}
     </ul>}
     <div className="row">

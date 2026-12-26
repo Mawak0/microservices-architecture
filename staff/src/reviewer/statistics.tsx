@@ -9,9 +9,8 @@ export function Statistics({ api, game, online }: Pick<Workstation, 'api' | 'gam
     [api, game.id, online], 30_000);
   const items = result.data?.items;
   const counts = new Map(items?.map(row => [row.taskId, row]));
-  return <section className="panel stack">
+  return <section className="stack">
     <div className="row">
-      <h2>Статистика по задачам</h2>
       <button className="quiet" disabled={!online} onClick={result.reload}>Обновить статистику</button>
     </div>
     {result.error != null || !online ? <p role="status">Не удалось обновить статистику. Данные могут устареть.</p>

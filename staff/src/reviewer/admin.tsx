@@ -19,6 +19,8 @@ interface Counts { answers: number; appeals: number }
 export function Administration({ game, api, online, queue, jobs }: Workstation) {
   const [team, setTeam] = useState('');
   const [task, setTask] = useState('');
+  const [statisticsOpen, showStatistics] = useState(false);
+  const decision = useRef<HTMLElement>(null);
   const [checkId, setCheckId] = useState('');
   const [offset, setOffset] = useState(0);
   const [retakeOffset, setRetakeOffset] = useState(0);
@@ -128,6 +130,10 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
     finally { sending.current = false; setWorking(false); }
   }
 
+  useEffect(() => {
+    if (checkId) decision.current?.focus();
+  }, [selection, checkId]);
+
   function openCheck(id: string) {
     setCheckId(id);
     setSelection(++selectionRef.current);
@@ -145,56 +151,46 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
     return item.requiresApproval && !item.approved && canCancel(item);
   }
 
+  const teamName = (id: string) => game.teams.find(team => team.id === id)?.name ?? id;
+  const showRequests = !!currentRetakes?.items.length || retakeOffset > 0 || retakes.error != null;
   return <div className="stack">
     <h1>Администрирование проверки</h1>
-    <Statistics key={'statistics-' + game.id} {...{ api, game, online }}/>
-    <Rechecks key={game.id} {...{ api, game, online, jobs, queue }}/>
+    <div className="panel overview">
+      <dl>
+        <div><dt>Ответы в очереди</dt><dd>{counts.data?.answers ?? '—'}</dd></div>
+        <div><dt>Апелляции</dt><dd>{counts.data?.appeals ?? '—'}</dd></div>
+        <div><dt>Остаток квоты</dt><dd>{quota.data?.remaining ?? '—'} <small>из {quota.data?.limit ?? '—'}</small></dd></div>
+      </dl>
+      {(counts.error != null || quota.error != null) && <p role="status">Не удалось обновить очереди или квоту.</p>}
+      <details>
+        <summary>Лимит апелляций</summary>
+        <form className="row" onSubmit={e => {
+          e.preventDefault();
+          const value = Number(limit);
+          if (!limit || !Number.isSafeInteger(value) || value < 0) return;
+          void send('Лимит апелляций', { service: 'review', method: 'PUT', path: '/appeal-quotas/' + game.id, body: { limit: value } },
+            'Установить лимит апелляций ' + value + '?');
+        }}><label>Новый лимит<input required type="number" min="0" max="2147483647" value={limit}
+          placeholder={String(quota.data?.limit ?? '')} onChange={e => setLimit(e.target.value)}/></label>
+          <button disabled={working}>Установить</button>
+        </form>
+      </details>
+      <details onToggle={event => showStatistics(event.currentTarget.open)}>
+        <summary>Статистика по задачам</summary>
+        {statisticsOpen && <Statistics key={game.id} {...{ api, game, online }}/>}
+
+      </details>
+      <Rechecks key={game.id} {...{ api, game, online, jobs, queue }}/>
+    </div>
     {problem && <p role="alert">{problem}</p>}
     <RetakeConflicts api={api} jobs={retakeActions} online={online} open={openCheck}/>
-    <section className="panel stack">
-      <h2>Очереди и квота</h2>
-      <p>Ответы {counts.data?.answers ?? '—'} · апелляции {counts.data?.appeals ?? '—'} · остаток квоты {quota.data?.remaining ?? '—'}</p>
-      <form className="row" onSubmit={e => {
-        e.preventDefault();
-        const value = Number(limit);
-        if (!limit || !Number.isSafeInteger(value) || value < 0) return;
-        void send('Лимит апелляций', { service: 'review', method: 'PUT', path: '/appeal-quotas/' + game.id, body: { limit: value } },
-          'Установить лимит апелляций ' + value + '?');
-      }}><label>Новый лимит<input required type="number" min="0" max="2147483647" value={limit}
-        placeholder={String(quota.data?.limit ?? '')} onChange={e => setLimit(e.target.value)}/></label>
-        <button disabled={working}>Установить</button>
-      </form>
-    </section>
-    <div className="columns">
-      <section className="panel stack" aria-labelledby="retake-requests">
-        <div className="row">
-          <h2 id="retake-requests">Запросы пересъёмки</h2>
-          <button disabled={!requestAvailable || working} onClick={() => {
-            if (!check || !retakePath || !requestAvailable) return;
-            const teamName = game.teams.find(item => item.id === check.teamId)?.name ?? check.teamId;
-            void send('Запрос пересъёмки', { service: 'review', path: retakePath,
-              body: { revision: check.revision, imageVersion: check.imageVersion } },
-              'Запросить пересъёмку бланка (задача ' + check.taskNumber + ', ' + teamName + ')?');
-          }}>Запросить пересъёмку</button>
-        </div>
-        {!checkId && <p>Выберите дело проверки ниже, чтобы запросить пересъёмку.</p>}
-        {retakeQueued && <p role="status">Запрос пересъёмки в очереди отправки.</p>}
-        {hasRetake && <p>Для выбранного бланка уже запрошена пересъёмка.</p>}
-        {check && version !== currentVersion && <p>Запросить пересъёмку можно только для текущей версии снимка ({currentVersion}).</p>}
+    <div className={checkId ? 'columns cases' : 'stack'}>
+      <section className="panel stack">
+        {showRequests && <h2>Запросы пересъёмки</h2>}
         {retakes.error != null && <p role="alert">{message(retakes.error)} <button className="quiet" onClick={retakes.reload}>Обновить список</button></p>}
         <ul className="records">{currentRetakes?.items.map(item => <li key={item.id}>
-          <span>Задача {item.taskNumber} · {item.approved ? 'Разрешено' : 'Ожидает снимка'}</span>
+          <span>{teamName(item.teamId)} · задача {item.taskNumber} · {item.approved ? 'Разрешено' : item.requiresApproval ? 'Ждёт разрешения' : 'Ожидает снимка'}</span>
           <button className="quiet" onClick={() => openCheck(item.checkId)}>Открыть дело</button>
-          {item.requiresApproval && !item.approved && <button className="quiet" disabled={!canApprove(item)} onClick={() => {
-            if (!canApprove(item)) return;
-            void send('Разрешение на пересъёмку', { service: 'review', body: { reason: reason.trim() },
-              path: '/checks/' + item.checkId + '/retakes/' + item.id + '/approve' }, 'Разрешить пересъёмку этого бланка?');
-          }}>Разрешить пересъёмку</button>}
-          <button className="quiet" disabled={!canCancel(item)} onClick={() => {
-            if (!canCancel(item)) return;
-            void send('Отмена пересъёмки', { service: 'review', body: { reason: reason.trim() },
-              path: '/checks/' + item.checkId + '/retakes/' + item.id + '/cancel' }, 'Отменить запрос пересъёмки этого бланка?');
-          }}>Отменить пересъёмку</button>
         </li>)}</ul>
         <div className="row">
           {retakeOffset > 0 && <button className="quiet" onClick={() => setRetakeOffset(retakeOffset - 30)}>Предыдущие пересъёмки</button>}
@@ -203,37 +199,71 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
         <h2>Дела проверки</h2>
         <div className="row"><Subjects game={game} team={team} task={task}
           setTeam={value => { setTeam(value); setOffset(0); openCheck(''); }} setTask={value => { setTask(value); setOffset(0); openCheck(''); }}/></div>
+        {checks.error != null && <p role="alert">{message(checks.error)} <button className="quiet" onClick={checks.reload}>Обновить</button></p>}
+        {!checks.error && checks.data?.items.length === 0 && <p>Нет дел по выбранным фильтрам.</p>}
         <ul className="records">{checks.data?.items.map(item => <li key={item.id}>
-          <span>Задача {item.taskNumber} · {verdictText(item.verdict)}</span>
-          <button className="quiet" onClick={() => openCheck(item.id)}>Открыть задачу {item.taskNumber}</button>
+          <span>{teamName(item.teamId)} · {verdictText(item.verdict)}</span>
+          <button className="quiet" aria-pressed={checkId === item.id} onClick={() => openCheck(item.id)}>Открыть задачу {item.taskNumber}</button>
         </li>)}</ul>
         <div className="row">
           {offset > 0 && <button className="quiet" onClick={() => setOffset(offset - 20)}>Назад</button>}
           {checks.data?.nextOffset != null && <button className="quiet" onClick={() => setOffset(checks.data!.nextOffset!)}>Дальше</button>}
         </div>
       </section>
-      <section className="panel stack">
-        <h2>Решение администратора</h2>
-        <label>Причина<textarea value={reason} onChange={e => setReason(e.target.value)}/></label>
+      {checkId && <section ref={decision} tabIndex={-1} className="panel stack decision" aria-label="Решение администратора">
+        <div className="row spread">
+          <h2>Решение администратора</h2>
+          <button className="plain" onClick={() => openCheck('')}>Закрыть</button>
+        </div>
         {selected.error != null && <p role="alert">{message(selected.error)}</p>}
         {checkId && !check && selected.error == null && <p role="status">Уточняем состояние выбранного дела…</p>}
         {check && <>
+          <strong>{teamName(check.teamId)} · {verdictText(check.verdict)}</strong>
           <p>Задача {check.taskNumber} · ревизия {check.revision}</p>
           <label>Версия снимка<select value={version} onChange={e => setVersion(Number(e.target.value))}>
             {Array.from({ length: check.imageVersion || 1 }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
           </select></label>
           <Photo key={photoKey} blob={currentPhoto?.blob} title={'Версия ' + version}/>
-          <ul className="records">{check.history?.map((item, index) => <li key={index}>
-            <span>{verdictText(item.verdict)} · {item.actorId}</span><time>{item.recordedAt}</time>{item.reason}
-          </li>)}</ul>
-          <div className="row">
-            <button disabled={!reason.trim() || !check.verdict || working || version !== currentVersion || !currentPhoto?.blob || check.status === 'awaiting-retake'} onClick={() => void send('Административное исправление', {
-              service: 'review', path: '/checks/' + check.id + '/corrections',
-              body: { revision: check.revision, imageVersion: check.imageVersion, reason: reason.trim(), verdict: opposite(check.verdict) },
-            }, 'Исправить вердикт в выбранном деле?')}>Исправить вердикт</button>
-          </div>
+          <label>Причина<textarea value={reason} onChange={e => setReason(e.target.value)}/></label>
         </>}
-      </section>
+        <div className="row">
+          {check && <button disabled={!reason.trim() || !check.verdict || working || version !== currentVersion || !currentPhoto?.blob || check.status === 'awaiting-retake'} onClick={() => void send('Административное исправление', {
+            service: 'review', path: '/checks/' + check.id + '/corrections',
+            body: { revision: check.revision, imageVersion: check.imageVersion, reason: reason.trim(), verdict: opposite(check.verdict) },
+          }, 'Исправить вердикт в выбранном деле?')}>Исправить вердикт</button>}
+          <button className="quiet" disabled={!requestAvailable || working} onClick={() => {
+            if (!check || !retakePath || !requestAvailable) return;
+            const teamName = game.teams.find(item => item.id === check.teamId)?.name ?? check.teamId;
+            void send('Запрос пересъёмки', { service: 'review', path: retakePath,
+              body: { revision: check.revision, imageVersion: check.imageVersion } },
+              'Запросить пересъёмку бланка (задача ' + check.taskNumber + ', ' + teamName + ')?');
+          }}>Запросить пересъёмку</button>
+        </div>
+        {retakeQueued && <p role="status">Запрос пересъёмки в очереди отправки.</p>}
+        {check && <>
+          {hasRetake && <p>Для выбранного бланка уже запрошена пересъёмка.</p>}
+          {check && version !== currentVersion && <p>Запросить пересъёмку можно только для текущей версии снимка ({currentVersion}).</p>}
+          {currentRetakes?.items.filter(item => item.checkId === check.id).map(item =>
+            <div className="row" key={item.id}>
+              {item.requiresApproval && !item.approved && <button className="quiet" disabled={!canApprove(item)} onClick={() => {
+                if (!canApprove(item)) return;
+                void send('Разрешение на пересъёмку', { service: 'review', body: { reason: reason.trim() },
+                  path: '/checks/' + item.checkId + '/retakes/' + item.id + '/approve' }, 'Разрешить пересъёмку этого бланка?');
+              }}>Разрешить пересъёмку</button>}
+              <button className="quiet" disabled={!canCancel(item)} onClick={() => {
+                if (!canCancel(item)) return;
+                void send('Отмена пересъёмки', { service: 'review', body: { reason: reason.trim() },
+                  path: '/checks/' + item.checkId + '/retakes/' + item.id + '/cancel' }, 'Отменить запрос пересъёмки этого бланка?');
+              }}>Отменить пересъёмку</button>
+            </div>)}
+          {!!check.history?.length && <details>
+            <summary>История решений</summary>
+            <ul className="records">{check.history?.map((item, index) => <li key={index}>
+              <span>{verdictText(item.verdict)} · {item.actorId}</span><time>{item.recordedAt}</time>{item.reason}
+            </li>)}</ul>
+          </details>}
+        </>}
+      </section>}
     </div>
   </div>;
 }

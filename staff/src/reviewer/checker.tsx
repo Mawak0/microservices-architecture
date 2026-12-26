@@ -1,3 +1,4 @@
+import { Icon, Sheet } from '../icons';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, type Command } from '../api';
 import { pendingAssignment } from '../queue';
@@ -328,28 +329,37 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   }
 
   return <div className="stack">
-    <h1>Проверка ответов</h1>
-    <div className="row">
-      <button className={lane === 'checks' ? '' : 'quiet'} disabled={!!work || busy} onClick={() => changeLane('checks')}>Ответы · {counts.data?.answers ?? '—'}</button>
-      <button className={lane === 'appeals' ? '' : 'quiet'} disabled={!!work || busy} onClick={() => changeLane('appeals')}>Апелляции · {counts.data?.appeals ?? '—'}</button>
-      {(!online || counts.error != null) && <span role="status">Счётчики могут быть устаревшими.</span>}
-      <button className="quiet" disabled={!work} onClick={() => pause(value => !value)}>{paused ? 'Продолжить проверку' : 'Пауза'}</button>
+    <div className="row spread">
+      <h1>Проверка ответов</h1>
+      <div className="row lanes">
+        <button aria-pressed={lane === 'checks'} disabled={!!work || busy} onClick={() => changeLane('checks')}>Ответы · {counts.data?.answers ?? '—'}</button>
+        <button aria-pressed={lane === 'appeals'} disabled={!!work || busy} onClick={() => changeLane('appeals')}>Апелляции · {counts.data?.appeals ?? '—'}</button>
+      </div>
     </div>
+    {(!online || counts.error != null) && <span role="status">Счётчики могут быть устаревшими.</span>}
     {error && <p role="alert">{error}</p>}
     <RetakeConflicts api={api} jobs={checkerRetakes} online={online}/>
     {status && <p role="status">{status}</p>}
-    {!work ? <section className="panel"><button disabled={!online || busy || (!!transition && (!result || pending(result)))} onClick={() => void run(async () => {
-      continueAfter(undefined);
-      await pick(transition?.completedToken);
-    })}>Взять следующую карточку</button></section> :
+    {!work ? <section className="panel start">
+      <Sheet review/>
+      {counts.data && !counts.error && online && !transition && !status &&
+        (lane === 'checks' ? counts.data.answers : counts.data.appeals) === 0 &&
+        <p>В очереди пока нет {lane === 'checks' ? 'ответов' : 'апелляций'}.</p>}
+      <button disabled={!online || busy || (!!transition && (!result || pending(result)))} onClick={() => void run(async () => {
+        continueAfter(undefined);
+        await pick(transition?.completedToken);
+      })}>Взять следующую карточку<Icon name="arrow"/></button></section> :
       <div className="columns">
         <section className="panel"><Photo key={work.check.imageVersion} blob={work.photo} title={'Бланк задачи ' + work.check.taskNumber}/>
           {!work.photo && <button className="quiet" disabled={!online || busy} onClick={() => void run(async () => show(await withPhoto(api, work)))}>Повторить загрузку</button>}
         </section>
         <section className="panel stack">
-          <h2>Задача {work.check.taskNumber}</h2>
+          <div className="row spread">
+            <h2>Задача {work.check.taskNumber}</h2>
+            <button className={paused ? '' : 'quiet'} onClick={() => pause(value => !value)}>{paused ? 'Продолжить проверку' : 'Пауза'}</button>
+          </div>
           {work.check.recheckReason && <p role="status">Перепроверка · {work.check.recheckReason}</p>}
-          <p>Эталон <strong>{work.check.referenceAnswer}</strong></p>
+          <p className="reference">Эталон <strong>{work.check.referenceAnswer}</strong></p>
           {guide.data?.multipleAnswersAllowed !== false && <p role="note">{guide.data?.multipleAnswersAllowed
             ? 'Допустимы другие решения. Эталон показывает один пример.'
             : 'Уточните допустимые варианты ответа перед решением.'}</p>}
@@ -399,29 +409,32 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
           })}>Вернуть в очередь</button>
         </li>)}</ul>
     </section>}
-    <section className="panel">
-      <h2>Мои последние решения</h2>
-      <button className="quiet" disabled={busy || !activity.data?.data.decisions.length} onClick={() => {
-        if (recentOffset) setRecentOffset(0);
-        else inspect(activity.data!.data.decisions[0].id);
-      }}>{recentOffset ? 'К последним решениям' : 'Предыдущий бланк'}</button>
-      {past && <section className="stack">
-        <button className="quiet" onClick={() => inspect('')}>Закрыть просмотр</button>
-        {earlier.error != null && <p role="alert">Не удалось обновить историю.</p>}
-        {earlier.data && <><p>Задача {earlier.data.check.taskNumber} · {verdictText(earlier.data.check.verdict)} · фото {earlier.data.check.imageVersion}</p>
-          <Photo key={past + '/' + earlier.data.check.imageVersion} blob={earlier.data.photo} title="Снимок из истории"/>
-          {!earlier.data.photo && <button onClick={earlier.reload}>Загрузить снимок снова</button>}</>}
-      </section>}
-      <ul className="records">{activity.data?.data.decisions.map(item => <li key={item.id}>
-        <span>Задача {item.taskNumber} · {verdictText(item.verdict)}</span>
-        <button className="quiet" onClick={() => inspect(item.id)}>Просмотреть снимок</button>
-        {item.verdict && item.status === 'checked' && <button className="quiet" disabled={busy} onClick={() => void run(async () => {
-          await stage('Исправление вердикта · задача ' + item.taskNumber, { service: 'review',
-            path: '/checks/' + item.id + '/self-correction', body: { revision: item.revision, imageVersion: item.imageVersion, verdict: opposite(item.verdict) } });
-        })}>Изменить на «{verdictText(opposite(item.verdict))}»</button>}
-      </li>)}</ul>
-      {recentOffset > 0 && <button className="quiet" onClick={() => setRecentOffset(recentOffset - 12)}>Назад</button>}
-      {activity.data?.data.nextOffset != null && <button className="quiet" onClick={() => setRecentOffset(activity.data!.data.nextOffset!)}>Дальше</button>}
-    </section>
+    <details className="panel" onToggle={event => { if (!event.currentTarget.open) inspect(''); }}>
+      <summary>Мои последние решения</summary>
+      {activity.error != null && <p role="status">Не удалось обновить историю.</p>}
+      {activity.data?.data.decisions.length === 0 && !recentOffset ? <p>Решений пока нет.</p> : <>
+        <button className="quiet" disabled={busy || !recentOffset && !activity.data?.data.decisions.length} onClick={() => {
+          if (recentOffset) setRecentOffset(0);
+          else inspect(activity.data!.data.decisions[0].id);
+        }}>{recentOffset ? 'К последним решениям' : 'Предыдущий бланк'}</button>
+        {past && <section className="stack">
+          <button className="quiet" onClick={() => inspect('')}>Закрыть просмотр</button>
+          {earlier.error != null && <p role="alert">Не удалось обновить историю.</p>}
+          {earlier.data && <><p>Задача {earlier.data.check.taskNumber} · {verdictText(earlier.data.check.verdict)} · фото {earlier.data.check.imageVersion}</p>
+            <Photo key={past + '/' + earlier.data.check.imageVersion} blob={earlier.data.photo} title="Снимок из истории"/>
+            {!earlier.data.photo && <button onClick={earlier.reload}>Загрузить снимок снова</button>}</>}
+        </section>}
+        <ul className="records">{activity.data?.data.decisions.map(item => <li key={item.id}>
+          <span>Задача {item.taskNumber} · {verdictText(item.verdict)}</span>
+          <button className="quiet" onClick={() => inspect(item.id)}>Просмотреть снимок</button>
+          {item.verdict && item.status === 'checked' && <button className="quiet" disabled={busy} onClick={() => void run(async () => {
+            await stage('Исправление вердикта · задача ' + item.taskNumber, { service: 'review',
+              path: '/checks/' + item.id + '/self-correction', body: { revision: item.revision, imageVersion: item.imageVersion, verdict: opposite(item.verdict) } });
+          })}>Изменить на «{verdictText(opposite(item.verdict))}»</button>}
+        </li>)}</ul>
+        {recentOffset > 0 && <button className="quiet" onClick={() => setRecentOffset(recentOffset - 12)}>Назад</button>}
+        {activity.data?.data.nextOffset != null && <button className="quiet" onClick={() => setRecentOffset(activity.data!.data.nextOffset!)}>Дальше</button>}
+      </>}
+    </details>
   </div>;
 }

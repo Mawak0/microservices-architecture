@@ -110,7 +110,7 @@ try {
   async function selectGame(page) {
     const response = await page.goto(origin.href);
     assert.ok(response?.ok(), `The cabinet page returned ${response?.status()}`);
-    const picker = page.getByRole('banner').getByRole('combobox');
+    const picker = page.getByRole('combobox', { name: 'Игра', exact: true });
     try { await picker.selectOption(game.id); }
     catch (error) { throw new Error(`The game picker could not open: ${await page.locator('body').innerText()}`, { cause: error }); }
   }

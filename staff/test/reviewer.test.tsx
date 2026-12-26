@@ -147,6 +147,7 @@ it('uses the current revision for a self-correction even while offline', async (
   const { props, queue } = context(false);
   render(<Checker {...props}/>);
   expect(screen.getByText('Счётчики могут быть устаревшими.')).toBeDefined();
+  fireEvent.click(screen.getByText('Мои последние решения'));
   fireEvent.click(await screen.findByText('Изменить на «Верно»'));
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/checks/check-7/self-correction',
     body: { revision: 1, imageVersion: 2, verdict: 'correct' } });
@@ -191,6 +192,7 @@ it('admin inspects the requested photo version and sends only confirmed changes'
   expect((screen.getByText('Исправить вердикт') as HTMLButtonElement).disabled).toBe(true);
   expect(queue.enqueue).toHaveBeenCalledTimes(1);
   await waitFor(() => expect((screen.getByText('Установить') as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByText('Лимит апелляций'));
   fireEvent.change(screen.getByLabelText('Новый лимит'), { target: { value: '4' } });
   fireEvent.click(screen.getByText('Установить'));
   await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(2));
@@ -203,12 +205,10 @@ it('shows the retake action in its section and sends a confirmed request for the
   api.read.mockImplementation((service, path) => path.startsWith('/retakes') ? Promise.resolve(page([])) : read(service, path));
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
   const { rerender } = render(<Administration {...props}/>);
-  const section = within(screen.getByRole('region', { name: 'Запросы пересъёмки' }));
-  const action = section.getByRole<HTMLButtonElement>('button', { name: 'Запросить пересъёмку' });
-  expect(action.disabled).toBe(true);
-  expect(section.getByText('Выберите дело проверки ниже, чтобы запросить пересъёмку.')).toBeDefined();
-
-  fireEvent.click(await section.findByRole('button', { name: 'Открыть задачу 3' }));
+  expect(screen.queryByRole('button', { name: 'Запросить пересъёмку' })).toBeNull();
+  fireEvent.click(await screen.findByRole('button', { name: 'Открыть задачу 3' }));
+  const section = within(screen.getByRole('region', { name: 'Решение администратора' }));
+  const action = await section.findByRole<HTMLButtonElement>('button', { name: 'Запросить пересъёмку' });
   await waitFor(() => expect(action.disabled).toBe(false));
   fireEvent.click(action);
   expect(queue.enqueue).not.toHaveBeenCalled();
@@ -436,6 +436,7 @@ it('opens the guide and the last photo without taking a new assignment', async (
   fireEvent.click(screen.getByText('Условие задачи'));
   expect(screen.getByText('Вычислите сумму')).toBeDefined();
   const claims = api.command.mock.calls.length;
+  fireEvent.click(screen.getByText('Мои последние решения'));
   fireEvent.click(screen.getByText('Предыдущий бланк'));
   await screen.findByAltText('Снимок из истории');
   fireEvent.keyDown(window, { key: '1' });
@@ -449,6 +450,7 @@ it('binds the confirmed recheck to the preview and reason', async () => {
   const { props, queue } = context();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByText('Перепроверка по задаче'));
   fireEvent.change(screen.getByLabelText('Задача для перепроверки'), { target: { value: 'task' } });
   fireEvent.change(await screen.findByLabelText('Причина для жюри'), { target: { value: 'Второе решение' } });
   fireEvent.click(screen.getByText('Подтвердить перепроверку'));
@@ -465,6 +467,7 @@ it('shows task totals for administrators including unattempted tasks', async () 
     ? Promise.resolve(page([{ taskId: 'task', attempts: 2, correct: 1, pending: 1, successRate: .5 }]))
     : read(service, path));
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByText('Статистика по задачам'));
   const table = await screen.findByRole('table');
   expect(within(table).getByText('50%')).toBeDefined();
   expect(within(table).getByText('—')).toBeDefined();

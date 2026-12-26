@@ -1,3 +1,4 @@
+import { Icon } from '../icons';
 import { useState } from 'react';
 import type { Workstation } from '../app';
 import { message } from '../messages';
@@ -49,13 +50,13 @@ export function Exceptions({ game, api, online, jobs, queue }: Workstation) {
       await queue.enqueue(game.id, 'Ручной приём · ' + blank, { service: 'intake', path: '/receipts/manual',
         body: { gameId: game.id, teamId: team, taskId: task, blankId: blank, legibilityConfirmed: confirmed,
           imageBase64: photo.split(',')[1], imageMediaType: photo.slice(5, photo.indexOf(';')) } });
-      attach(''); reset(); tell('Снимок в очереди. Проверьте результат отправки в операциях.');
+      attach(''); reset(); tell('Снимок в очереди. Результат виден в разделе «Отправка».');
       if (online) await queue.flush();
     } catch (e) { tell(message(e)); } finally { lock(false); }
   }
   return <section className="panel stack">
     <details><summary>Проверить сдачу по копии</summary>
-      <label>Фото QR запасного экземпляра<input type="file" accept="image/png,image/jpeg" disabled={busy || !online}
+      <label className="upload quiet"><Icon name="upload"/>Фото QR запасного экземпляра<input type="file" accept="image/png,image/jpeg" disabled={busy || !online}
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void inspect(f); }}/></label>
       {status && <p role="status">{status}</p>}
     </details>
@@ -70,7 +71,7 @@ export function Exceptions({ game, api, online, jobs, queue }: Workstation) {
       </select></label>
       {offset > 0 && <button disabled={busy} onClick={() => { reset(); page(offset - 25); }}>Назад</button>}
       {list.data?.nextOffset != null && <button disabled={busy} onClick={() => { reset(); page(list.data!.nextOffset!); }}>Дальше</button>}
-      <label>Фотография ответа<input type="file" accept="image/png,image/jpeg" disabled={busy}
+      <label className="upload quiet"><Icon name="upload"/>Фотография ответа<input type="file" accept="image/png,image/jpeg" disabled={busy}
         onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f); }}/></label>
       {photo && <img className="scanner-preview" src={photo} alt="Снимок для ручного приёма"/>}
       <label><input type="checkbox" checked={confirmed} disabled={busy || !photo || !blank}

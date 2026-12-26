@@ -130,12 +130,15 @@ it('prepares existing material and permits additional issuance only to an admini
   const { props, queue } = context('admin');
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   render(<Printing {...props}/>);
+  fireEvent.click(screen.getByText('Отдельные бланки и условия'));
   fireEvent.change(screen.getByLabelText('Команда'), { target: { value: 'team' } });
   fireEvent.change(screen.getByLabelText('Задача'), { target: { value: 'task' } });
   fireEvent.click(await screen.findByLabelText(/№ 1/));
   fireEvent.click(screen.getByRole('button', { name: 'Подготовить PDF' }));
   await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(1));
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/print-jobs', body: { blankIds: ['blank'] } });
+  fireEvent.click(screen.getByText('Дополнительные бланки'));
+  fireEvent.change(screen.getByLabelText('Задача для выпуска'), { target: { value: 'task' } });
   await waitFor(() => expect((screen.getByRole('button', { name: 'Выпустить дополнительные' }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button', { name: 'Выпустить дополнительные' }));
   await waitFor(() => expect(queue.enqueue).toHaveBeenCalledTimes(2));
@@ -149,6 +152,7 @@ it('downloads a checked PDF and hides additional issuance from observers', async
   URL.revokeObjectURL = vi.fn();
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   render(<Printing {...props}/>);
+  fireEvent.click(screen.getByText('Отдельные бланки и условия'));
   expect(screen.queryByRole('button', { name: 'Выпустить дополнительные' })).toBeNull();
   fireEvent.click(await screen.findByRole('button', { name: 'Скачать PDF' }));
   await waitFor(() => expect(click).toHaveBeenCalled());
@@ -187,6 +191,7 @@ it('does not offer aggregate printing to an observer and can open the next page 
     ? Promise.resolve(path.includes('offset=30') ? page([{ id: 'older', status: 'completed' }])
       : { items: [{ id: 'newest', status: 'completed' }], nextOffset: 30 }) : read(service, path));
   render(<Printing {...props}/>);
+  fireEvent.click(screen.getByText('Отдельные бланки и условия'));
   expect((screen.getByText('Подготовить PDF') as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByText('Подготовить PDF'));
   expect(queue.enqueue).not.toHaveBeenCalled();
@@ -406,8 +411,8 @@ it('prevents leaving the cabinet while the photograph is not durable, then resto
     { id: 'scan', title: 'Приём бланков', role: 'observer', view: ScanWorkplace },
     { id: 'other', title: 'Другой раздел', role: 'observer', view: () => <p>Нет снимка в этом разделе</p> },
   ]}/>);
-  const picker = await screen.findByLabelText<HTMLSelectElement>('Игра');
-  fireEvent.change(picker, { target: { value: props.game.id } });
+  fireEvent.change(await screen.findByLabelText('Игра'), { target: { value: props.game.id } });
+  const picker = screen.getByLabelText<HTMLSelectElement>('Игра');
   await choosePhoto();
   await waitFor(() => expect(picker.disabled).toBe(true));
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Другой раздел' }).disabled).toBe(true);
@@ -514,6 +519,7 @@ it('does not show or submit stale blank IDs after a print filter changes', async
   api.read.mockImplementation((service, path) => path.startsWith('/blanks') && path.includes('taskId=task')
     ? delayed as ReturnType<typeof original> : original(service, path));
   render(<Printing {...props}/>);
+  fireEvent.click(screen.getByText('Отдельные бланки и условия'));
   fireEvent.click(await screen.findByLabelText(/№ 1/));
   fireEvent.change(screen.getByLabelText('Задача'), { target: { value: 'task' } });
   expect(screen.queryByLabelText(/№ 1/)).toBeNull();
@@ -557,8 +563,59 @@ it('requests the selected team PDF for the tournament without issuing new blanks
   const { props, api, queue } = context('admin');
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   render(<Printing {...props}/>);
+  fireEvent.click(screen.getByText('Отдельные бланки и условия'));
   fireEvent.change(screen.getByLabelText('Команда'), { target: { value: 'team' } });
+  fireEvent.click(screen.getByText('Печать за турнир и для всех команд'));
   fireEvent.click(screen.getByText('Скачать PDF команды за турнир'));
   await waitFor(() => expect(api.artifact).toHaveBeenCalledWith('materials', '/tournament-pdf?gameId=game&teamId=team'));
   expect(queue.enqueue).not.toHaveBeenCalled();
+});
+
+it('keeps the scanner ready while secondary tools open and loads the journal only on demand', async () => {
+  const { props, api } = context();
+  api.read.mockResolvedValue(page([]));
+  render(<ScanWorkplace {...props}/>);
+  await waitFor(() => expect(api.read).toHaveBeenCalled());
+  expect(api.read.mock.calls.some(([, path]) => path.startsWith('/receipts'))).toBe(false);
+  expect(screen.queryByLabelText('Пересъёмка')).toBeNull();
+  const camera = screen.getByRole('button', { name: 'Включить камеру' });
+  const settings = screen.getByRole('button', { name: 'Настройки' });
+  expect(settings.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(settings);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Снимать без сжатия' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Журнал приёма' }));
+  expect(settings.getAttribute('aria-expanded')).toBe('false');
+  await screen.findByText('Нет принятых бланков.');
+  expect(camera.isConnected).toBe(true);
+  fireEvent.click(settings);
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Снимать без сжатия' }).checked).toBe(true);
+});
+
+it('stops the live camera without leaving intake', async () => {
+  const { props } = context();
+  const stop = vi.fn();
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop }] }));
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    enumerateDevices: async () => [], getUserMedia,
+  } });
+  const view = render(<ScanWorkplace {...props}/>);
+  fireEvent.click(screen.getByText('Включить камеру'));
+  fireEvent.click(await screen.findByText('Выключить камеру'));
+  expect(getUserMedia).toHaveBeenCalledWith(expect.objectContaining({
+    video: expect.objectContaining({ facingMode: { ideal: 'environment' } }),
+  }));
+  expect(screen.getByText('Включить камеру')).toBeDefined();
+  view.unmount();
+  expect(stop).toHaveBeenCalledTimes(1);
+});
+
+it('distinguishes a task-only PDF from selected answer blanks', async () => {
+  const { props } = context('admin');
+  render(<Printing {...props}/>);
+  fireEvent.click(screen.getByText('Отдельные бланки и условия'));
+  await screen.findByText('Только условия без QR · 1');
+  fireEvent.click(await screen.findByLabelText(/№ 1/));
+  expect(screen.getByText('Бланков с QR — 1 · условий — 1')).toBeDefined();
+  fireEvent.click(screen.getByLabelText(/Добавить условия задач/));
+  expect(screen.getByText('Бланков с QR — 1 · условий — 0')).toBeDefined();
 });

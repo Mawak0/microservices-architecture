@@ -25,13 +25,13 @@ it('shows only authorized rooms and guards an unfinished action on game switch',
   render(<StaffApp areas={areas}/>);
   const picker = await screen.findByLabelText('Игра');
   expect(screen.getByRole('heading', { name: 'Проверка' })).toBeDefined();
-  expect(screen.getByText('Выберите игру в верхней панели.')).toBeDefined();
+  expect(screen.getByRole('main').contains(picker)).toBe(true);
   expect(screen.queryByRole('button', { name: 'Приём' })).toBeNull();
   fireEvent.change(picker, { target: { value: 'g' } });
   fireEvent.click(screen.getByText('Бонусы · проверка'));
-  fireEvent.change(picker, { target: { value: 'd' } });
+  fireEvent.change(screen.getByLabelText('Игра'), { target: { value: 'd' } });
   expect(screen.queryByText('Домино · проверка')).toBeNull();
-  fireEvent.change(picker, { target: { value: 'd' } });
+  fireEvent.change(screen.getByLabelText('Игра'), { target: { value: 'd' } });
   expect(screen.getByText('Домино · проверка')).toBeDefined();
   expect(confirm).toHaveBeenCalledTimes(2);
   fireEvent(window, new Event('offline'));
@@ -96,7 +96,8 @@ it('offers recovery when the catalog could not be read', async () => {
   render(<StaffApp areas={[]}/>);
   expect(await screen.findByRole('alert')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-  expect(await screen.findByLabelText('Игра')).toBeDefined();
+  expect(await screen.findByText('Нет доступных разделов')).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('does not reload an idle list when the local outbox is polled, but refreshes it on focus', async () => {
