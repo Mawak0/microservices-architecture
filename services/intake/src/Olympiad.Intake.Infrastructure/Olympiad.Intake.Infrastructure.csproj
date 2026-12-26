@@ -4,7 +4,12 @@
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.4" />
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <PackageReference Include="StackExchange.Redis" Version="2.8.58" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="8.0.1" />
     <ProjectReference Include="../../../../building-blocks/Olympiad.Persistence.Postgres/Olympiad.Persistence.Postgres.csproj" />
     <EmbeddedResource Include="PersistenceSchema.sql" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\building-blocks\Olympiad.Storage.S3\Olympiad.Storage.S3.csproj" />
   </ItemGroup>
 </Project>

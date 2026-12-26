@@ -3,7 +3,7 @@ using Olympiad.Materials.Api;
 
 var builder = WebApplication.CreateBuilder(args);
 await CompositionRoot.ConfigureAsync(builder, CancellationToken.None);
-builder.AddMonitoring("materials");
+builder.AddMonitoring("materials", storage: (sp, ct) => sp.GetService<Olympiad.Storage.S3.S3Objects>()?.ProbeAsync(ct) ?? Task.CompletedTask);
 var app = builder.Build();
 app.UseRouting();
 app.UseMonitoring();

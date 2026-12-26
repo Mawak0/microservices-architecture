@@ -9,6 +9,7 @@ compose=(docker compose --env-file deploy/.env -f deploy/compose.yml)
 dbs=(materials intake review)
 writers=()
 objects=false
+objects=true
 
 backup() {
   local name dir db service

@@ -231,6 +231,50 @@
         }
       }
     },
+    "/receipts/{id}/image": {
+      "get": {
+        "operationId": "getAcceptedBlankImage",
+        "summary": "Получить фотографию принятого бланка",
+        "x-roles": [
+          "admin",
+          "observer",
+          "checker",
+          "integration"
+        ],
+        "responses": {
+          "200": {
+            "description": "Проверенный снимок принятого бланка",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/health/live": {
       "get": {
         "operationId": "processLiveness",
@@ -363,6 +407,28 @@
             }
           }
         ]
+      }
+    },
+    "/monitoring/images": {
+      "get": {
+        "operationId": "imageCacheMetrics",
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Счётчики чтения снимков с момента запуска Intake"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "409": {
+            "description": "Конфликт состояния"
+          },
+          "422": {
+            "description": "Ошибка проверки запроса"
+          }
+        }
       }
     }
   },
