@@ -13,4 +13,6 @@ public sealed class IntakeException(IntakeError error, string message) : Excepti
 {
     public bool AmbiguousCode { get; init; }
     public IntakeError Error { get; } = error;
+    public bool IsRetryable => Error is IntakeError.StorageUnavailable or IntakeError.DependencyUnavailable or IntakeError.IntakeBusy;
+    public string? CompensationResourceId { get; init; }
 }
