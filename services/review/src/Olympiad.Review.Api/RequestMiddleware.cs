@@ -34,6 +34,13 @@ internal sealed class RequestMiddleware(RequestDelegate next, ILogger<RequestMid
         }
         catch (JsonException) { await Error(context, 422, "VALIDATION_ERROR"); }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
+        catch (Npgsql.PostgresException error) when (error.SqlState is
+            Npgsql.PostgresErrorCodes.DeadlockDetected or Npgsql.PostgresErrorCodes.SerializationFailure
+            or Npgsql.PostgresErrorCodes.LockNotAvailable)
+        {
+            logger.LogWarning(error, "Transaction contention after retries");
+            await Error(context, 503, "DEPENDENCY_UNAVAILABLE");
+        }
         catch (Exception exception)
         {
             logger.LogError(exception, "Unhandled service failure");
