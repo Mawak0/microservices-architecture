@@ -15,11 +15,29 @@ namespace Olympiad.Workflows.Infrastructure;
 
 public sealed class EndpointExecutor(IServiceScopeFactory scopes,EndpointDataSource endpoints,HttpWorkflowOptions options,ILogger<EndpointExecutor> logger) : ICommandExecutor
 {
+    private sealed record Routes(Microsoft.Extensions.Primitives.IChangeToken Changes,
+        ILookup<(string?, string), RouteEndpoint> Index);
+    private volatile Routes? routes;
+
+    private RouteEndpoint? Resolve(Invocation request)
+    {
+        var current = routes;
+        if (current is null || current.Changes.HasChanged)
+        {
+            var changes = endpoints.GetChangeToken();
+            var index = endpoints.Endpoints.OfType<RouteEndpoint>()
+                .SelectMany(route => (route.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [])
+                    .Select(method => (route, method)))
+                .ToLookup(pair => (pair.route.RoutePattern.RawText, pair.method), pair => pair.route);
+            routes = current = new(changes, index);
+        }
+        return current.Index[(request.Handler, request.Method)].SingleOrDefault();
+    }
+
     public async Task<Execution> ExecuteAsync(ProcessSnapshot process,CancellationToken ct)
     {
         var invocation=process.Invocation ?? throw new InvalidOperationException("The active command has no saved arguments.");
-        var endpoint=endpoints.Endpoints.OfType<RouteEndpoint>().SingleOrDefault(e => e.RoutePattern.RawText==invocation.Handler &&
-            (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains(invocation.Method) ?? false));
+        var endpoint = Resolve(invocation);
         if(endpoint?.RequestDelegate is null) return new(new(503,"application/json",[]),true,"HANDLER_UNAVAILABLE");
         await using var scope=scopes.CreateAsyncScope();
         var context=new DefaultHttpContext { RequestServices=scope.ServiceProvider };
