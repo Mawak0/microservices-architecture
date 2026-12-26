@@ -13,5 +13,6 @@ public interface ICheckPageReader
 
 public interface IAssignmentExpiry
 {
+    int BatchLimit => 50;
     int ReleaseBatch(DateTimeOffset now, CancellationToken ct);
 }
