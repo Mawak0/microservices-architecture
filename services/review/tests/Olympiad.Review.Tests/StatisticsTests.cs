@@ -10,6 +10,40 @@ namespace Olympiad.Review.Tests;
 public sealed class StatisticsTests
 {
     [Fact]
+    public async Task ExistingSingleCounterUpgradesOnceAndIndependentRowsDoNotWaitForOneTask()
+    {
+        var cs = TestDatabase.For(Guid.NewGuid().ToString());
+        var db = new PostgresDatabase(cs);
+        using var stream = typeof(PostgresDatabase).Assembly.GetManifestResourceStream(
+            "Olympiad.Review.Infrastructure.PersistenceSchema.sql")!;
+        var schema = await new StreamReader(stream).ReadToEndAsync();
+        var old = schema[..schema.IndexOf("-- Online-compatible", StringComparison.Ordinal)];
+        await new PostgresStore(cs).InitializeAsync(old + """
+            CREATE TABLE task_totals(game_id text, task_id text, attempts bigint, decided bigint,
+                correct bigint, PRIMARY KEY(game_id,task_id));
+            """, default);
+        var tx = new NpgsqlTransactions(db);
+        await tx.Run<int>(null, s =>
+        {
+            s.Checks.Save(DomainTests.Check("first"));
+            s.Checks.Save(DomainTests.Check("second"));
+            return new(0);
+        }, default);
+        db.Initialize();
+        db.Initialize();
+        using var c = db.Open();
+        using var hold = c.BeginTransaction();
+        using var pin = new NpgsqlCommand("SELECT bucket FROM task_total_parts WHERE bucket=1 FOR UPDATE", c, hold);
+        Assert.Equal((short)1, pin.ExecuteScalar());
+        using var other = db.Open();
+        using var remove = new NpgsqlCommand("SET lock_timeout='2s'; DELETE FROM checks WHERE arrival_order=2", other);
+        Assert.Equal(1, remove.ExecuteNonQuery());
+        hold.Rollback();
+        var totals = Assert.Single(await new TaskStatisticsReader(db).Read("game", null, default));
+        Assert.Equal(1, totals.Attempts);
+    }
+
+    [Fact]
     public async Task EarlierWriterAndNewReaderAgreeAcrossRollbackRetryAndCorrection()
     {
         var connection = TestDatabase.For(Guid.NewGuid().ToString());

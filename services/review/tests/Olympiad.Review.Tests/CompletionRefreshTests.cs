@@ -39,6 +39,27 @@ public sealed class CompletionRefreshTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh.Execute(cancellation.Token));
         await Assert.ThrowsAsync<InvalidOperationException>(() => refresh.Execute(default));
     }
+    [Fact]
+    public async Task PendingCheckDefersBackgroundProfileLookupUntilVerdict()
+    {
+        var check = DomainTests.Check("pending");
+        await transactions.Run<int>(null, s =>
+        {
+            var game = new GameReviewCompletion(check.Receipt.GameId);
+            game.Receive(1, [check.Receipt.Id], 1);
+            s.Checks.Save(check);
+            s.Completions.Save(game);
+            return new(0);
+        }, default);
+        var refresh = new CompletionRefresh(transactions,
+            new ReviewCompletion(transactions, new ProgrammingFailure(), new FixedClock()));
+        Assert.Equal(0, (await refresh.Execute(default)).Refreshed);
+        check.Claim("jury", "token", DomainTests.Now, TimeSpan.FromMinutes(1), false);
+        check.Record(Verdict.Correct, "jury", "token", DomainTests.Now);
+        await transactions.Run<int>(null, s => { s.Checks.Save(check); return new(0); }, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => refresh.Execute(default));
+    }
+
     private Task<Outcome<int>> SeedGames() => transactions.Run<int>(null, s =>
     {
         foreach (var id in new[] { "a-unavailable", "b-available" })

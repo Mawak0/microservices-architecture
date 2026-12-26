@@ -112,6 +112,24 @@ it('exchanges the code once and proxies only data for the current user and sessi
     expect((await call('/api/intake/receipts', { headers: { ...headers, 'X-Staff-Actor': 'ivan' } })).status).toBe(409);
     expect((await call('/api/review/integrations/receipts', { headers })).status).toBe(404);
     expect((await call('/api/intake/receipts', { method: 'POST', headers: { Cookie } })).status).toBe(403);
+    // Keep the first directory read pending until the second request enters the gateway.
+    let release;
+    const pause = new Promise(resolve => { release = resolve; });
+    const entered = vi.fn();
+    server.on('request', entered);
+    const normal = send.getMockImplementation();
+    send.mockImplementation(async (url, options) => {
+      if (url === env.STAFF_DIRECTORY_URL) { await pause; }
+      return normal(url, options);
+    });
+    const before = send.mock.calls.length;
+    const reads = [1, 2].map(() => call('/api/intake/receipts?gameId=game', { headers }));
+    try {
+      await vi.waitFor(() => expect(entered).toHaveBeenCalledTimes(2));
+    } finally { server.off('request', entered); release(); }
+    await Promise.all(reads);
+    expect(send.mock.calls.slice(before).filter(([url]) => url === env.STAFF_DIRECTORY_URL)).toHaveLength(1);
+    send.mockImplementation(normal);
     const cached = await call('/api/intake/receipts?gameId=game', { headers: { ...headers, 'If-None-Match': '"scope"' } });
     expect(cached.status).toBe(304);
     expect(cached.headers.get('vary')).toMatch(/Cookie/);

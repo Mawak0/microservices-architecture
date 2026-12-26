@@ -8,24 +8,16 @@ namespace Olympiad.Workflows.Infrastructure;
 
 public sealed class ProcessKeyConflictException() : Exception("The idempotency key belongs to another request.");
 
-public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
+public sealed class PostgresProcesses(PostgresStore database, bool separateLargeRequests = false) : IProcessStore
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    public Task InitializeAsync(CancellationToken ct) => database.InitializeAsync("""
-        CREATE TABLE IF NOT EXISTS processes (
-          id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, scope TEXT NOT NULL, operation_key TEXT NOT NULL,
-          fingerprint TEXT NOT NULL, snapshot TEXT NOT NULL, status TEXT NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL, next_attempt TIMESTAMPTZ NOT NULL, lease_until TIMESTAMPTZ,
-          expected_checkpoint TEXT, resource_id TEXT,
-          UNIQUE(actor_id,scope,operation_key));
-        CREATE INDEX IF NOT EXISTS processes_ready ON processes(next_attempt,created_at) WHERE status NOT IN ('Completed','Failed');
-        CREATE INDEX IF NOT EXISTS processes_checkpoint ON processes(expected_checkpoint,resource_id) WHERE status NOT IN ('Completed','Failed');
-        CREATE TABLE IF NOT EXISTS process_checkpoints (
-          checkpoint TEXT NOT NULL, resource_id TEXT NOT NULL, error TEXT, PRIMARY KEY(checkpoint,resource_id));
-        CREATE TABLE IF NOT EXISTS process_history (
-          ordinal BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, process_id TEXT NOT NULL REFERENCES processes(id),
-          status TEXT NOT NULL, attempt INTEGER NOT NULL, error TEXT, recorded_at TIMESTAMPTZ NOT NULL);
-        """, ct);
+    public Task InitializeAsync(CancellationToken ct)
+    {
+        using var stream = typeof(PostgresProcesses).Assembly.GetManifestResourceStream(
+            "Olympiad.Workflows.Infrastructure.PersistenceSchema.sql")!;
+        using var reader = new StreamReader(stream);
+        return database.InitializeAsync(reader.ReadToEnd(), ct);
+    }
 
     // Bound writers waiting for durable admission so workers can still borrow connections.
     private readonly SemaphoreSlim admissions = new(Math.Max(1, database.PoolSize - 4));
@@ -54,41 +46,51 @@ public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
         database.RunLockedAsync(async (connection, transaction, token) =>
     {
         var state = process.Snapshot;
+        var split = separateLargeRequests && state.Invocation is { Arguments.Length: >= 65536 };
+        var metadata = split ? state with { Invocation = null } : state;
         bool inserted;
         await using (var insert = Command(connection, transaction, """
-            INSERT INTO processes(id,actor_id,scope,operation_key,fingerprint,snapshot,status,created_at,next_attempt,expected_checkpoint)
-            VALUES(@id,@actor,@scope,@key,@fingerprint,@snapshot,@status,@created,@next,@checkpoint)
+            INSERT INTO processes(id,actor_id,scope,operation_key,fingerprint,snapshot,status,created_at,next_attempt,expected_checkpoint,saved_invocation)
+            VALUES(@id,@actor,@scope,@key,@fingerprint,@snapshot,@status,@created,@next,@checkpoint,@invocation)
             ON CONFLICT(actor_id,scope,operation_key) DO NOTHING
             """, ("id",state.Id),("actor",state.ActorId),("scope",state.Scope),("key",state.Key),("fingerprint",state.Fingerprint),
-            ("snapshot",JsonSerializer.Serialize(state,Json)),("status",state.Status.ToString()),("created",state.CreatedAt), ("next",state.NextAttempt),("checkpoint",state.Checkpoint)))
+            ("invocation",split ? JsonSerializer.Serialize(state.Invocation,Json) : null),
+            ("snapshot",JsonSerializer.Serialize(metadata,Json)),("status",state.Status.ToString()),("created",state.CreatedAt), ("next",state.NextAttempt),("checkpoint",state.Checkpoint)))
             inserted = await insert.ExecuteNonQueryAsync(token) == 1;
-        await using var read = Command(connection,transaction,"SELECT snapshot FROM processes WHERE actor_id=@actor AND scope=@scope AND operation_key=@key FOR UPDATE",
+        if (inserted)
+        {
+            validateNew?.Invoke();
+            return state;
+        }
+        await using var read = Command(connection,transaction,"SELECT snapshot,saved_invocation FROM processes WHERE actor_id=@actor AND scope=@scope AND operation_key=@key FOR UPDATE",
             ("actor",state.ActorId),("scope",state.Scope),("key",state.Key));
-        var stored = JsonSerializer.Deserialize<ProcessSnapshot>((string)(await read.ExecuteScalarAsync(token))!,Json)!;
+        var (stored, invocation) = await ReadRequestAsync(read, token);
+        if (stored is null) throw new InvalidOperationException("Conflicting command disappeared.");
         if (stored.Fingerprint != state.Fingerprint) throw new ProcessKeyConflictException();
-        if (inserted) validateNew?.Invoke();
-        return stored;
+        return RestoreRequest(stored, invocation);
     }, ct);
 
     public async Task<ProcessSnapshot?> FindAsync(string id,string actorId,CancellationToken ct)
     {
         await using var connection=await database.OpenAsync(ct);
-        await using var command=Command(connection,null,"SELECT snapshot FROM processes WHERE id=@id AND (actor_id=@actor OR @actor='*')",("id",id),("actor",actorId));
-        return await ReadAsync(command,ct);
+        await using var command=Command(connection,null,"SELECT snapshot,saved_invocation FROM processes WHERE id=@id AND (actor_id=@actor OR @actor='*')",("id",id),("actor",actorId));
+        var (state, invocation) = await ReadRequestAsync(command, ct);
+        return state is null ? null : RestoreRequest(state, invocation);
     }
     public Task<ProcessSnapshot?> ClaimAsync(string? id,string worker,DateTimeOffset now,TimeSpan lease,CancellationToken ct) =>
         database.RunLockedAsync<ProcessSnapshot?>(async (connection,transaction,token) =>
         {
             await using var command=Command(connection,transaction,"""
-                SELECT snapshot FROM processes WHERE (@id IS NULL OR id=@id) AND status NOT IN ('Completed','Failed')
+                SELECT snapshot,saved_invocation FROM processes WHERE (@id IS NULL OR id=@id) AND status NOT IN ('Completed','Failed')
                 AND next_attempt<=@now AND (lease_until IS NULL OR lease_until<=@now)
                 ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
                 """,("id",id),("now",now));
-            var state=await ReadAsync(command,token);
+            var (state, invocation) = await ReadRequestAsync(command, token);
             if(state is null) return null;
             var process=Process.Restore(state);
             if(!process.TryClaim(worker,now,lease)) return null;
-            await SaveAsync(connection,transaction,process,now,token); return process.Snapshot;
+            await SaveAsync(connection,transaction,process,now,token);
+            return RestoreRequest(process.Snapshot, invocation);
         },ct);
 
     public Task FinishAsync(string id,string worker,Execution execution,DateTimeOffset now,TimeSpan retry,TimeSpan timeout,CancellationToken ct) =>
@@ -176,13 +178,27 @@ public sealed class PostgresProcesses(PostgresStore database) : IProcessStore
     private static async Task SaveAsync(NpgsqlConnection connection,NpgsqlTransaction transaction,Process process,DateTimeOffset now,CancellationToken ct)
     {
         var s=process.Snapshot;
-        await using(var command=Command(connection,transaction,"UPDATE processes SET snapshot=@snapshot,status=@status,next_attempt=@next,lease_until=@lease,resource_id=@resource WHERE id=@id",
+        await using(var command=Command(connection,transaction,"UPDATE processes SET snapshot=@snapshot,status=@status," +
+            "next_attempt=@next,lease_until=@lease,resource_id=@resource," +
+            "saved_invocation=CASE WHEN @status IN ('Completed','Failed') THEN NULL ELSE saved_invocation END WHERE id=@id",
             ("id",s.Id),("snapshot",JsonSerializer.Serialize(s,Json)),("status",s.Status.ToString()),("next",s.NextAttempt),("lease",s.LeaseUntil),("resource",s.Result?.ResourceId)))
             await command.ExecuteNonQueryAsync(ct);
         await using var history=Command(connection,transaction,"INSERT INTO process_history(process_id,status,attempt,error,recorded_at) VALUES(@id,@status,@attempt,@error,@now)",
             ("id",s.Id),("status",s.Status.ToString()),("attempt",s.Attempts),("error",s.Error),("now",now));
         await history.ExecuteNonQueryAsync(ct);
     }
+    // Lease and checkpoint changes only need metadata. Rehydrate at the store boundary.
+    private static async Task<(ProcessSnapshot?, string?)> ReadRequestAsync(NpgsqlCommand command, CancellationToken ct)
+    {
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return (null, null);
+        return (JsonSerializer.Deserialize<ProcessSnapshot>(reader.GetString(0), Json),
+            reader.IsDBNull(1) ? null : reader.GetString(1));
+    }
+
+    private static ProcessSnapshot RestoreRequest(ProcessSnapshot state, string? invocation) =>
+        invocation is null ? state : state with { Invocation = JsonSerializer.Deserialize<Invocation>(invocation, Json) };
+
     private static async Task<ProcessSnapshot?> ReadAsync(NpgsqlCommand command,CancellationToken ct) =>
         await command.ExecuteScalarAsync(ct) is string json ? JsonSerializer.Deserialize<ProcessSnapshot>(json,Json) : null;
     private static ProcessResult Failure(string resource,string error) => new(422,"application/json",JsonSerializer.SerializeToUtf8Bytes(new {code=error,message=error}),resource);
