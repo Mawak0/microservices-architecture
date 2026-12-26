@@ -25,13 +25,15 @@ internal sealed class ReceiptRepository(PostgresScope db) : IReceiptRepository
     }
     public async Task<ImageReference?> ImageAsync(string receiptId, CancellationToken ct)
     {
-        await using var command = db.Command("SELECT object_key,media_type,image_size,image_sha256,image_ref FROM receipts WHERE id=@id", ("@id", receiptId));
+        await using var command = db.Command("SELECT object_key,media_type,image_size,image_sha256,download_ref FROM receipt_images WHERE receipt_id=@id ORDER BY version DESC LIMIT 1", ("@id", receiptId));
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? new(reader.GetString(0), reader.GetString(1), reader.GetInt64(2), reader.GetString(3), reader.GetString(4)) : null;
     }
     public Task AddAsync(Receipt receipt, ReadOnlyMemory<byte> verifiedImage, string mediaType, CancellationToken ct) => db.ExecuteAsync("""
         INSERT INTO receipts(id,blank_id,game_id,team_id,task_id,task_number,admission_version,image_ref,accepted_at,object_key,media_type,image_size,image_sha256)
-        VALUES(@id,@blank,@game,@team,@task,@number,@version,@image,@accepted,@key,@media,@size,@sha)
+        VALUES(@id,@blank,@game,@team,@task,@number,@version,@image,@accepted,@key,@media,@size,@sha);
+        INSERT INTO receipt_images(receipt_id,version,uploaded_at,object_key,media_type,image_size,image_sha256,download_ref)
+        VALUES(@id,1,CAST(@accepted AS timestamptz),@key,@media,@size,@sha,@image);
         """, ct, ("@id", receipt.Id), ("@blank", receipt.Blank.BlankId), ("@game", receipt.Blank.GameId),
         ("@team", receipt.Blank.TeamId), ("@task", receipt.Blank.TaskId), ("@number", receipt.Blank.TaskNumber),
         ("@version", receipt.AdmissionVersion), ("@image", receipt.ImageRef), ("@accepted", PostgresScope.Timestamp(receipt.AcceptedAt)),

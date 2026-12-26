@@ -15,7 +15,7 @@ public sealed class Rechecks(ITransactions transactions)
         if (s.Completions.Get(game).Snapshot().Published) throw new DomainFailure("RESULTS_PUBLISHED");
         var rows = s.Checks.ForGame(game).Where(c => c.Receipt.TaskId == task && c.Revision > 0)
             .OrderBy(c => c.Id, StringComparer.Ordinal).ToArray();
-        var candidates = rows.Where(c => c.Stage == CheckStage.Checked && c.Verdict != null).ToArray();
+        var candidates = rows.Where(c => c.Stage == CheckStage.Checked && c.Verdict != null && c.Retake is null).ToArray();
         var inProgress = rows.Count(c => c.RecheckReason != null);
         using var buffer = new MemoryStream();
         using (var fields = new BinaryWriter(buffer, System.Text.Encoding.UTF8, leaveOpen: true))
@@ -28,6 +28,7 @@ public sealed class Rechecks(ITransactions transactions)
                 fields.Write(check.Revision);
                 fields.Write((int)check.Stage);
                 fields.Write(check.Receipt.ImageRef);
+                fields.Write(check.Receipt.ImageVersion);
             }
         }
         var selection = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(buffer.ToArray()));

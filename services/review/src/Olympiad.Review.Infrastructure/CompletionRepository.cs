@@ -10,7 +10,7 @@ internal sealed class CompletionRepository(DatabaseScope database) : ICompletion
         using var command = database.Command("""
             SELECT c.game_id FROM completions c
             WHERE c.snapshot::jsonb->>'published'='false' AND c.snapshot::jsonb->>'receiptIds' IS NOT NULL
-              AND (SELECT 1 FROM checks WHERE game_id=c.game_id AND snapshot::jsonb->>'originalVerdict' IS NULL
+              AND (SELECT 1 FROM checks WHERE game_id=c.game_id AND CASE WHEN snapshot::jsonb->>'verdict' IS NULL OR snapshot::jsonb->>'retake' IS NOT NULL THEN 1 ELSE 0 END = 1
                    ORDER BY arrival_order LIMIT 1) IS NULL
               AND (SELECT 1 FROM appeals WHERE game_id=c.game_id AND snapshot::jsonb->>'resolved'='false'
                    ORDER BY arrival_order LIMIT 1) IS NULL
@@ -27,7 +27,7 @@ internal sealed class CompletionRepository(DatabaseScope database) : ICompletion
                 ARRAY(SELECT m.id FROM unnest(@ids) WITH ORDINALITY AS m(id, ord)
                       WHERE NOT EXISTS (SELECT 1 FROM checks WHERE game_id=@game AND receipt_id=m.id)
                       ORDER BY m.ord),
-                ARRAY(SELECT id FROM checks WHERE game_id=@game AND snapshot::jsonb->>'originalVerdict' IS NULL
+                ARRAY(SELECT id FROM checks WHERE game_id=@game AND CASE WHEN snapshot::jsonb->>'verdict' IS NULL OR snapshot::jsonb->>'retake' IS NOT NULL THEN 1 ELSE 0 END = 1
                       ORDER BY arrival_order),
                 ARRAY(SELECT id FROM appeals WHERE game_id=@game AND snapshot::jsonb->>'resolved'='false'
                       ORDER BY arrival_order)

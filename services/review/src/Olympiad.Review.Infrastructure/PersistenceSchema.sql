@@ -62,8 +62,8 @@ CREATE TABLE IF NOT EXISTS monitoring_baselines (
 -- Only unpublished manifests can advance on a timer. A higher admission resets publication.
 CREATE INDEX IF NOT EXISTS completions_waiting ON completions(game_id) WHERE snapshot::jsonb->>'published'='false' AND snapshot::jsonb->>'receiptIds' IS NOT NULL;
 CREATE INDEX IF NOT EXISTS checks_manifest ON checks(game_id,receipt_id);
-CREATE INDEX IF NOT EXISTS checks_pending_original ON checks(game_id,arrival_order) INCLUDE(id)
-    WHERE snapshot::jsonb->>'originalVerdict' IS NULL;
+CREATE INDEX IF NOT EXISTS checks_pending_review ON checks(game_id,arrival_order) INCLUDE(id)
+    WHERE CASE WHEN snapshot::jsonb->>'verdict' IS NULL OR snapshot::jsonb->>'retake' IS NOT NULL THEN 1 ELSE 0 END = 1;
 CREATE INDEX IF NOT EXISTS appeals_pending_review ON appeals(game_id,arrival_order) INCLUDE(id)
     WHERE snapshot::jsonb->>'resolved'='false';
 

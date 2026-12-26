@@ -20,6 +20,8 @@ public sealed class GameReviewCompletion
     {
         Synchronize(currentVersion);
         if (version > currentVersion) throw new DomainFailure("ADMISSION_VERSION_MISMATCH");
+        // The profile is obtained before entering the transaction. Another request
+        // may already have synchronized the completion to a newer admission.
         if (version != currentVersion || version != state.AdmissionVersion) return;
         foreach (var receipt in receipts) Required.Text(receipt);
         if (receipts.Count != receipts.Distinct().Count())
@@ -34,7 +36,7 @@ public sealed class GameReviewCompletion
     {
         Synchronize(game.AdmissionVersion);
         var missing = state.ReceiptIds?.Except(checks.Select(c => c.Receipt.Id)).ToArray() ?? [];
-        var pending = checks.Where(c => c.OriginalVerdict is null).Select(c => c.Id).ToArray();
+        var pending = checks.Where(c => c.Verdict is null || c.Retake is not null).Select(c => c.Id).ToArray();
         var appealsPending = appeals.Where(a => !a.Resolved).Select(a => a.Id).ToArray();
         return Assess(game, now, new CompletionFacts(checks.Count, missing, pending, appealsPending));
     }

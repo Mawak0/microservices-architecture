@@ -59,9 +59,11 @@ internal static class Composition
                 sp.GetService<ISharedImages>(), capacity, ttl));
             services.AddSingleton<IImageReader>(sp => sp.GetRequiredService<CachedImageReader>());
         }
+        AddDependency<IRetakeAuthorization>("Review", client => new HttpRetakeAuthorization(client));
+        services.AddSingleton<RetakeUpload>();
+        services.AddSingleton<CancelRetakeUpload>();
         if(objects is not null && builder.Configuration.GetValue("Workflows:Enabled",true))
         {
-            services.AddKeyedSingleton<HttpClient>("Review",(_,_)=>Client("Review"));
             services.AddSingleton<IEventPublisher>(provider=>new ReviewDelivery(provider.GetRequiredKeyedService<HttpClient>("Review"),
                 provider.GetRequiredService<Olympiad.Workflows.Application.IProcessStore>(),provider.GetRequiredService<S3Objects>()));
         }

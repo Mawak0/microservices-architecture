@@ -53,6 +53,8 @@ internal sealed record CorrectionRequest
 {
     public required string Verdict { get; init; }
     public required string Reason { get; init; }
+    public required int Revision { get; init; }
+    public required int ImageVersion { get; init; }
 }
 internal sealed record AppealRequest
 {
