@@ -22,6 +22,41 @@ namespace Olympiad.Intake.Tests;
 public sealed class ApiTests
 {
     [Fact]
+    public async Task ManualIntakeRequiresUnambiguousBlankAndConflictsWithNormalDuplicate()
+    {
+        await using var app = new ApiFixture();
+        using var client = app.CreateClient();
+        using var live = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        await app.Send(client, HttpMethod.Put, "/intake-sessions/game", new { admissionVersion = 1 });
+        using var bitmap = new SKBitmap(200, 200);
+        bitmap.Erase(SKColors.White);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var bytes = image.Encode(SKEncodedImageFormat.Png, 100);
+        var body = new { gameId = "game", teamId = "team", taskId = "task", blankId = "blank",
+            imageBase64 = Convert.ToBase64String(bytes.ToArray()), imageMediaType = "image/png", legibilityConfirmed = true };
+        const string path = "/receipts/manual";
+        using var forbidden = await app.Send(client, HttpMethod.Post, path, body, "checker", "role");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var invalid = await app.Send(client, HttpMethod.Post, path, body with { imageBase64 = "" }, "observer", "empty");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+        Task<HttpResponseMessage> Submit(string route, object request, string key) =>
+            app.Send(client, HttpMethod.Post, route, request, "observer", key);
+        using var wrong = await Submit(path, body with { gameId = "other" }, "wrong");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, wrong.StatusCode);
+        var readable = JsonSerializer.SerializeToElement(app.Blank()).GetProperty("imageBase64").GetString()!;
+        using var code = await Submit(path, body with { imageBase64 = readable }, "readable");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, code.StatusCode);
+        using var accepted = await Submit(path, body, "manual");
+        Assert.True(accepted.IsSuccessStatusCode, await accepted.Content.ReadAsStringAsync());
+        using var replay = await Submit(path, body, "manual");
+        Assert.Equal((await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString(),
+            (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString());
+        using var duplicate = await Submit("/receipts", app.Blank(), "normal");
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+    }
+
+    [Fact]
     public async Task BackgroundDeliveryRecoversFromTransportFailureWithoutLosingAcceptedAnswer()
     {
         await using var app = new ApiFixture(); app.Backend.EventsAvailable = false;
@@ -191,13 +226,15 @@ public sealed class ApiTests
     [Theory]
     [InlineData("timeout", 503, "DEPENDENCY_UNAVAILABLE")]
     [InlineData("request", 422, "VALIDATION_ERROR")]
-    [InlineData("unexpected", 503, "STORAGE_UNAVAILABLE")]
+    [InlineData("storage", 503, "STORAGE_UNAVAILABLE")]
+    [InlineData("unexpected", 500, "INTERNAL_ERROR")]
     public async Task InfrastructureFailuresDoNotLeakPrivateDetails(string kind, int status, string code)
     {
         await using var app = new ApiFixture(); app.Backend.Failure = kind switch
         {
             "timeout" => new OperationCanceledException("private dependency details"),
             "request" => new BadHttpRequestException("private request details"),
+            "storage" => new TimeoutException("private storage details"),
             _ => new InvalidOperationException("private database details")
         };
         using var client = app.CreateClient(); using var response = await app.Send(client, HttpMethod.Get, "/intake-sessions/game");
@@ -215,18 +252,19 @@ public sealed class ApiTests
         private readonly string directory = Path.Combine(Path.GetTempPath(), "olympiad-http-" + Guid.NewGuid());
         private readonly WebApplicationFactory<Program> factory;
         private bool stopped;
-        public SqliteDatabase Database { get; }
+        public PostgresDatabase Database { get; }
         public Dependencies Backend { get; } = new();
         public ApiFixture()
         {
             Directory.CreateDirectory(directory);
-            Database = new SqliteDatabase($"Data Source={Path.Combine(directory, "intake.db")};Pooling=False");
+            Database = new PostgresDatabase(TestDatabase.For(Path.Combine(directory, "intake.db")));
             factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Testing");
+                builder.UseSetting("Storage:ConnectionString", TestDatabase.For(Path.Combine(directory, "intake.db")));
                 builder.ConfigureServices(services =>
                 {
-                    services.RemoveAll<SqliteDatabase>();
+                    services.RemoveAll<PostgresDatabase>();
                     services.AddSingleton(Database);
                     foreach (var name in new[] { "Games", "Teams", "Materials", "Identity", "Images", "Events" })
                         services.AddKeyedSingleton<HttpClient>(name, (_, _) => new HttpClient(Backend, disposeHandler: false) { BaseAddress = new Uri("https://dependencies.example/") });
@@ -294,7 +332,7 @@ public sealed class ApiTests
                 "/auth/introspect" => Identity(body.GetProperty("token").GetString()!),
                 "/games/game" => new { id = "game", admissionVersion = Version, status = "running", submissionDeadline = Deadline, lateSubmissionAllowed = Late },
                 "/teams/team" => new { id = "team", gameId = "game", admitted = true },
-                "/blank-verifications" => new { id = "blank", gameId = "game", teamId = "team", taskId = "task", taskNumber = "1" },
+                "/blanks/blank" or "/blank-verifications" => new { id = "blank", gameId = "game", teamId = "team", taskId = "task", taskNumber = "1" },
                 "/images" => new { imageRef = "protected://answer" },
                 "/events" => new { },
                 _ => throw new InvalidOperationException("Unexpected dependency request: " + path)

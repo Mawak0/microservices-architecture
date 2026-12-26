@@ -3,7 +3,13 @@ namespace Olympiad.Review.Application;
 public interface IClock { Task<DateTimeOffset> Now(CancellationToken cancellationToken); }
 public interface IGameProfiles { Task<GameProfile> Get(string id, CancellationToken cancellationToken); }
 public interface IAcceptedReceipts { Task<Receipt> Get(string id, CancellationToken cancellationToken); }
-public interface ITaskAnswers { Task<string> Get(string taskId, CancellationToken cancellationToken); }
+public sealed record TaskGuide(string TaskId, string? Statement, bool? MultipleAnswersAllowed, string? CheckerHint);
+public interface ITaskAnswers
+{
+    Task<string> Get(string taskId, CancellationToken cancellationToken);
+    Task<TaskGuide> Guide(string taskId, CancellationToken ct) =>
+        Task.FromResult(new TaskGuide(taskId, null, null, null));
+}
 public sealed record AuthenticatedActor(string Id, IReadOnlyList<string> Roles);
 public interface IIdentityProvider { Task<AuthenticatedActor?> Authenticate(string token, CancellationToken cancellationToken); }
 
@@ -26,6 +32,7 @@ public interface ICompletionRepository
 {
     GameReviewCompletion Get(string gameId);
     IReadOnlyList<string> TrackedGames();
+    CompletionFacts Facts(string gameId, IReadOnlyList<string>? manifest);
     void Save(GameReviewCompletion completion);
 }
 public interface IIncomingEvents { string? ReceiptForEvent(string eventId); void RememberReceipt(string eventId, string receiptId); }
@@ -43,6 +50,13 @@ public sealed record CommandIdentity(string ActorId, string Operation, string Ke
 public sealed record Outcome<T>(T Value, bool Created = false);
 public interface ITransactions
 {
+    async Task<Outcome<T>> RunVerdict<T>(CommandIdentity identity, string id, IClock clock,
+        Func<IReviewSession, AnswerCheck, DateTimeOffset, Outcome<T>> action, CancellationToken ct)
+    {
+        if (await Replay<T>(identity, ct) is { } replay) return replay;
+        var now = await clock.Now(ct);
+        return await Run(identity, s => action(s, s.Check(id), now), ct);
+    }
     Task<Outcome<T>?> Replay<T>(CommandIdentity identity, CancellationToken cancellationToken);
     Task<Outcome<T>> Run<T>(CommandIdentity? identity,
         Func<IReviewSession, Outcome<T>> action, CancellationToken cancellationToken);

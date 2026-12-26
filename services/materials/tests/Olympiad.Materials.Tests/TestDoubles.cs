@@ -32,12 +32,12 @@ internal sealed class StubDependencies : IGameMaterialsGateway, ITeamAdmissionGa
 }
 internal sealed class RecordingPublisher : IEventPublisher
 {
-    public bool Unavailable { get; set; }
+    public string? RejectedEventId { get; set; }
     public List<MaterialEvent> Attempts { get; } = [];
     public Task PublishAsync(MaterialEvent message, CancellationToken cancellationToken)
     {
         Attempts.Add(message);
-        if (Unavailable) throw new DependencyUnavailableException("offline");
+        if (message.EventId == RejectedEventId) throw new DependencyUnavailableException("offline");
         return Task.CompletedTask;
     }
 }

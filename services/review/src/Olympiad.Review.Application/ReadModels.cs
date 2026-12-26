@@ -5,8 +5,16 @@ public sealed record HistoryView(string Verdict, string ActorId, DateTimeOffset 
 public sealed record CheckView(string Id, string ReceiptId, string BlankId, string GameId,
     int AdmissionVersion, string TeamId, string ImageRef, string TaskId, string TaskNumber,
     string ReferenceAnswer, string Status, string? AssignedTo, LeaseView? Lease,
-    string? OriginalVerdict, string? Verdict, int Revision, IReadOnlyList<HistoryView> History)
+    string? OriginalVerdict, string? Verdict, int Revision, IReadOnlyList<HistoryView> History, string? RecheckReason = null)
 {
+    public static CheckView AsOf(CheckSnapshot snapshot, DateTimeOffset now)
+    {
+        // Project a detached copy so a lease is hidden even before the next expiry batch.
+        var copy = AnswerCheck.Restore(snapshot);
+        copy.Expire(now);
+        return From(copy);
+    }
+
     public static CheckView From(AnswerCheck c) => new(c.Id, c.Receipt.Id, c.Receipt.BlankId,
         c.Receipt.GameId, c.Receipt.AdmissionVersion, c.Receipt.TeamId, c.Receipt.ImageRef,
         c.Receipt.TaskId, c.Receipt.TaskNumber, c.ReferenceAnswer, c.Stage switch
@@ -19,7 +27,7 @@ public sealed record CheckView(string Id, string ReceiptId, string BlankId, stri
         }, c.Assignment?.ActorId,
         c.Assignment is null ? null : new(c.Assignment.Token, c.Assignment.ExpiresAt),
         c.OriginalVerdict?.Wire(), c.Verdict?.Wire(), c.Revision,
-        c.History.Select(h => new HistoryView(h.Verdict.Wire(), h.ActorId, h.RecordedAt, h.Reason)).ToArray());
+        c.History.Select(h => new HistoryView(h.Verdict.Wire(), h.ActorId, h.RecordedAt, h.Reason)).ToArray(), c.RecheckReason);
 }
 public sealed record AppealView(string Id, string CheckId, string Status, string? Outcome, CheckView Check)
 {

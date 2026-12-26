@@ -8,6 +8,7 @@ namespace Olympiad.Intake.Api;
 
 internal static class Endpoints
 {
+    private static readonly System.Diagnostics.ActivitySource Operations = new("Olympiad.Operations");
     private static readonly JsonSerializerOptions InputJson = new(JsonSerializerDefaults.Web)
     { PropertyNameCaseInsensitive = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
@@ -28,8 +29,16 @@ internal static class Endpoints
         }).WithMetadata(new RequiredRoles("integration"));
         app.MapGet("/intake-sessions/{gameId}", async (string gameId, HttpContext context, GetIntakeSession useCase) =>
             Results.Ok(await useCase.ExecuteAsync(gameId, context.RequestAborted))).WithMetadata(new RequiredRoles("observer", "integration"));
+        app.MapPost("/receipts/manual", async (HttpContext context, AcceptBlank useCase) =>
+        {
+            using var sample = Operations.StartActivity("submission.process");
+            var request = await ReadAsync<ManualRequest>(context);
+            var result = await useCase.ExecuteAsync(request.Parse(), Identity(context, request), context.RequestAborted);
+            return Results.Json(ReceiptResponse.From(result.Receipt), statusCode: result.Replayed ? 200 : 201);
+        }).WithMetadata(new RequiredRoles("observer"));
         app.MapPost("/receipts", async (HttpContext context, AcceptBlank useCase) =>
         {
+            using var sample = Operations.StartActivity("submission.process");
             var request = await ReadAsync<BlankRequest>(context);
             if (request.QrToken is null || request.ImageBase64 is null || request.ImageMediaType is null)
                 throw new IntakeException(IntakeError.ValidationError, "All required text fields must be strings.");
@@ -58,6 +67,21 @@ internal static class Endpoints
         return new($"{actor.UserId}:{context.Request.Method}:{context.Request.Path}", key, fingerprint);
     }
     private sealed record AdmissionRequest { public required int AdmissionVersion { get; init; } }
+    private sealed record ManualRequest(string GameId, string TeamId, string TaskId, string BlankId,
+        string ImageBase64, string ImageMediaType, bool LegibilityConfirmed)
+    {
+        public SubmitBlank Parse()
+        {
+            if (new[] { GameId, TeamId, TaskId, BlankId, ImageBase64 }.Any(string.IsNullOrWhiteSpace))
+                throw new IntakeException(IntakeError.ValidationError, "Select a specific issued blank and attach a photo.");
+            try
+            {
+                return new("", Convert.FromBase64String(ImageBase64), ImageMediaType, LegibilityConfirmed,
+                    Manual: new(GameId, TeamId, TaskId, BlankId));
+            }
+            catch (FormatException) { throw new IntakeException(IntakeError.InvalidImage, "Invalid base64."); }
+        }
+    }
     private sealed record BlankRequest
     {
         public required string QrToken { get; init; }

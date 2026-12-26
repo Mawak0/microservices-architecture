@@ -230,6 +230,140 @@
           }
         }
       }
+    },
+    "/health/live": {
+      "get": {
+        "operationId": "processLiveness",
+        "summary": "Процесс отвечает",
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Процесс отвечает"
+          }
+        },
+        "security": []
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "serviceReadiness",
+        "summary": "Сервис готов принимать запросы",
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Сервис готов принимать запросы"
+          },
+          "503": {
+            "description": "Не закончена инициализация или нарушена критическая проверка"
+          }
+        },
+        "security": []
+      }
+    },
+    "/monitoring": {
+      "get": {
+        "operationId": "monitoringReport",
+        "summary": "Метрики, контрольные границы и состояние зависимостей",
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Метрики, контрольные границы и состояние зависимостей"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          }
+        }
+      }
+    },
+    "/receipts/manual": {
+      "post": {
+        "operationId": "submitDamagedBlank",
+        "summary": "Принять фото без читаемого QR по выбранному бланку",
+        "x-roles": [
+          "observer",
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Принять фото без читаемого QR по выбранному бланку"
+          },
+          "403": {
+            "description": "Доступ запрещён"
+          },
+          "409": {
+            "description": "Конфликт данных или ключа операции"
+          },
+          "422": {
+            "description": "Неверные параметры"
+          },
+          "201": {
+            "description": "Бланк принят"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "gameId",
+                  "teamId",
+                  "taskId",
+                  "blankId",
+                  "imageBase64",
+                  "imageMediaType",
+                  "legibilityConfirmed"
+                ],
+                "properties": {
+                  "gameId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "teamId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "taskId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "blankId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "imageBase64": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "imageMediaType": {
+                    "enum": [
+                      "image/png",
+                      "image/jpeg"
+                    ]
+                  },
+                  "legibilityConfirmed": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "required": true,
+            "name": "Idempotency-Key",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
+      }
     }
   },
   "components": {

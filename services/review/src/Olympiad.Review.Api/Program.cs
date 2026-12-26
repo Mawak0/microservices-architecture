@@ -1,3 +1,4 @@
+using Olympiad.Monitoring;
 using Olympiad.Review.Api;
 using Olympiad.Review.Application;
 using Olympiad.Review.Domain;
@@ -26,10 +27,14 @@ DependencyHttp Dependency(string key)
     var address = new Uri(value.TrimEnd('/') + "/");
     return new(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }, address, accessToken);
 }
-var database = new SqliteDatabase(configuration["Storage:ConnectionString"] ?? "Data Source=.data/review.db");
+var database = new PostgresDatabase(configuration["Storage:ConnectionString"] ?? throw new InvalidOperationException("Configure Storage:ConnectionString for PostgreSQL."));
 database.Initialize();
 builder.Services.AddSingleton(database);
-builder.Services.AddSingleton<ITransactions, SqliteTransactions>();
+builder.Services.AddSingleton<ITransactions, NpgsqlTransactions>();
+builder.Services.AddSingleton<ICheckPageReader, CheckPageReader>();
+builder.Services.AddSingleton<ITaskStatistics, TaskStatisticsReader>();
+builder.Services.AddSingleton<IAssignmentExpiry, AssignmentExpiry>();
+builder.Services.AddHostedService<BackgroundAssignmentExpiry>();
 builder.Services.AddSingleton<IGameProfiles>(new HttpGameProfiles(Dependency("Games")));
 builder.Services.AddSingleton<IAcceptedReceipts>(new HttpAcceptedReceipts(Dependency("Receipts")));
 builder.Services.AddSingleton<ITaskAnswers>(new HttpTaskAnswers(Dependency("Tasks")));
@@ -43,6 +48,7 @@ if (leaseSeconds <= 0) throw new InvalidOperationException("Runtime:LeaseSeconds
 builder.Services.AddSingleton(new LeaseSettings(TimeSpan.FromSeconds(leaseSeconds)));
 builder.Services.AddSingleton<AppealEligibility>();
 builder.Services.AddSingleton<CheckQueries>();
+builder.Services.AddSingleton<Rechecks>();
 builder.Services.AddSingleton<ReceiveReceipt>();
 builder.Services.AddSingleton<CheckAssignments>();
 builder.Services.AddSingleton<RecordVerdict>();
@@ -57,11 +63,14 @@ builder.Services.AddHostedService<BackgroundCompletion>();
 builder.Services.AddSingleton<OutboxDispatcher>();
 builder.Services.AddSingleton<IOutboxDelivery>(sp => sp.GetRequiredService<OutboxDispatcher>());
 builder.Services.AddHostedService<BackgroundPublication>();
+builder.AddMonitoring("review");
 var app = builder.Build();
 app.UseRouting();
+app.UseMonitoring();
 app.UseMiddleware<RequestMiddleware>();
 app.MapGet("/health", () => Results.Json(new { service = "review", healthy = true }));
 CheckEndpoints.Map(app); AppealEndpoints.Map(app); CompletionEndpoints.Map(app);
+app.MapGet("/monitoring", (RuntimeMonitor monitor) => Results.Json(monitor.Report())).WithMetadata(new Roles("admin"));
 app.Run();
 
 // Allows integration tests to exercise the real composition in the test process.

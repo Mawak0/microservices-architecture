@@ -5,13 +5,11 @@ public sealed class RecordVerdict(ITransactions transactions, IClock clock)
     public async Task<Outcome<CheckView>> Execute(CommandIdentity identity, string id, string token,
         Verdict verdict, CancellationToken cancellationToken)
     {
-        var replay = await transactions.Replay<CheckView>(identity, cancellationToken);
-        if (replay is not null) return replay;
-        var now = await clock.Now(cancellationToken);
-        return await transactions.Run(identity, s =>
+        return await transactions.RunVerdict(identity, id, clock, (s, check, now) =>
         {
-            var check = s.Check(id); check.Record(verdict, identity.ActorId, token, now);
-            s.Checks.Save(check); OutgoingEvents.Verdict(s.Events, check, "VerdictIssued", now);
+            var repeated = check.RecheckReason != null;
+            check.Record(verdict, identity.ActorId, token, now);
+            s.Checks.Save(check); OutgoingEvents.Verdict(s.Events, check, repeated ? "VerdictCorrected" : "VerdictIssued", now);
             return new Outcome<CheckView>(CheckView.From(check));
         }, cancellationToken);
     }
