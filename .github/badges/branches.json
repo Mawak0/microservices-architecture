@@ -1,88 +1,88 @@
 {
   "feature/durable-sagas": {
     "branch": "feature/durable-sagas",
-    "covered": 3783,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "f87609a34bc7128435888eb482b6ee02b2f3b306",
+    "covered": 3773,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "d8ff3949955be52162b6526c4ee5c72f70eb93df",
     "status": "ok",
-    "total": 4021
+    "total": 4031
   },
   "feature/integrated-storage-stand": {
     "branch": "feature/integrated-storage-stand",
-    "covered": 3771,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "3b0a8c1b3702eb7b81c5d57d0d967bb4305cc397",
+    "covered": 3830,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "ec0b5a0cfa06b3f2ceadc5d2389a97c3482234de",
     "status": "ok",
-    "total": 4013
+    "total": 4072
   },
   "feature/postgres-storage": {
     "branch": "feature/postgres-storage",
-    "covered": 2898,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "c2868c6fdc57d218536629f68112948acc38cb89",
+    "covered": 2904,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "f6a182631516c98349508074f78eff4c27c33126",
     "status": "ok",
-    "total": 3126
+    "total": 3136
   },
   "feature/s3-storage": {
     "branch": "feature/s3-storage",
-    "covered": 3133,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "584074ea27c7c5475092bbb9119d01c01955d1d0",
+    "covered": 3149,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "abf838d75c0fb8a115526d8dbad147a93bb3f358",
     "status": "ok",
-    "total": 3378
+    "total": 3388
   },
   "feature/staff-api-cache": {
     "branch": "feature/staff-api-cache",
-    "covered": 4067,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "bdd47945eef9f5674b491fb508405d1091bf3371",
+    "covered": 4150,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "2666a5a4228113f2a602a59d20b4dcc5170ebeed",
     "status": "ok",
-    "total": 4309
+    "total": 4407
   },
   "feature/staff-cabinet": {
     "branch": "feature/staff-cabinet",
-    "covered": 4481,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "4fb52cac8c5781cdbbd737a9996db8c5fc2e8dd1",
-    "status": "ok",
-    "total": 4779
+    "covered": 4564,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "e19f9b8231be6ac560648ded29ff207be925e7ac",
+    "status": "tests-failed",
+    "total": 4877
   },
   "feature/staff-observer": {
     "branch": "feature/staff-observer",
-    "covered": 4510,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "d7a3c98c9ca6093672cd5be672b030f8948837bd",
+    "covered": 4596,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "be5eda2e989ac7d87d485e98237e0de6960248f6",
     "status": "ok",
-    "total": 4807
+    "total": 4905
   },
   "feature/staff-retakes": {
     "branch": "feature/staff-retakes",
-    "covered": 4504,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "8db5d5d1f90346c0dee2fb567ba46b764db46c49",
+    "covered": 4588,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "30649ffbdbc9a2113a4645d50a63faeadfb698bb",
     "status": "ok",
-    "total": 4779
+    "total": 4877
   },
   "feature/staff-reviewer": {
     "branch": "feature/staff-reviewer",
-    "covered": 4825,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "a35bcf27953d10269eb45fcb102ad8cb518efbef",
-    "status": "ok",
-    "total": 5111
+    "covered": 4851,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "cd7e2d443e67794f0be6c8bf78b103b806bc6d03",
+    "status": "tests-failed",
+    "total": 5186
   },
   "fix/review-intake-receipts": {
     "branch": "fix/review-intake-receipts",
     "covered": 2612,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
     "sha": "22c353600594804904460346784de494ec108ed5",
     "status": "ok",
     "total": 2755
   },
   "fix/review-outbox-isolation": {
     "branch": "fix/review-outbox-isolation",
-    "covered": 2476,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
+    "covered": 2479,
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
     "sha": "b1341fbb377c1c827868f632c5c61e523e302a77",
     "status": "ok",
     "total": 2606
@@ -90,8 +90,8 @@
   "main": {
     "branch": "main",
     "covered": 2463,
-    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51926238574",
-    "sha": "8175dcdcabf04f3ed5ea10641f8cff11a4137469",
+    "run": "https://github.com/Mawak0/microservices-architecture/actions/runs/51927745536",
+    "sha": "5d1349f4d8db2945722afd794b5b1f7da1d80822",
     "status": "ok",
     "total": 2593
   }
