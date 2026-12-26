@@ -25,6 +25,7 @@ content_type TEXT NOT NULL, size BIGINT NOT NULL CHECK(size>0), sha256 TEXT NOT 
 CREATE TABLE IF NOT EXISTS idempotency (
 scope TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, resource_ids_json TEXT NOT NULL,
 PRIMARY KEY(scope,key));
+ALTER TABLE idempotency ADD COLUMN IF NOT EXISTS submitted_print_status TEXT;
 CREATE TABLE IF NOT EXISTS outbox (
 event_id TEXT PRIMARY KEY, message_json TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY);
 CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(delivered);
