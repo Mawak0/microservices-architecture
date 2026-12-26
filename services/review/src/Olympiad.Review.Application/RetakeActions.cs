@@ -28,7 +28,7 @@ public sealed class RetakeActions(ITransactions transactions, IGameProfiles game
         return await transactions.RunAsync(identity, async s =>
         {
             RequireMutable(s, gameId);
-            if ((game.Status is "completed" or "published" or "finished")) throw new DomainFailure("REVIEW_FINALIZED");
+            if (game.Finalized) throw new DomainFailure("REVIEW_FINALIZED");
             var check = s.CheckForUpdate(checkId);
             var now = await clock.Now(ct);
             check.RequestRetake(Guid.NewGuid().ToString(), identity.ActorId, token, now, game,
@@ -50,7 +50,7 @@ public sealed class RetakeActions(ITransactions transactions, IGameProfiles game
         {
             var check = s.Check(checkId);
             RequireMutable(s, check.Receipt.GameId);
-            if ((game.Status is "completed" or "published" or "finished")) throw new DomainFailure("REVIEW_FINALIZED");
+            if (game.Finalized) throw new DomainFailure("REVIEW_FINALIZED");
             check.ApproveRetake(requestId, identity.ActorId, reason);
             s.Checks.Save(check);
             return new Outcome<RetakeTicket>(RetakeTicket.From(check, now >= game.SubmissionDeadline)!);
@@ -66,7 +66,7 @@ public sealed class RetakeActions(ITransactions transactions, IGameProfiles game
         {
             var check = s.Check(checkId);
             RequireMutable(s, check.Receipt.GameId);
-            if ((game.Status is "completed" or "published" or "finished")) throw new DomainFailure("REVIEW_FINALIZED");
+            if (game.Finalized) throw new DomainFailure("REVIEW_FINALIZED");
             var ticket = RetakeTicket.From(check, now >= game.SubmissionDeadline);
             if (ticket is null || ticket.Id != requestId) throw new DomainFailure("RETAKE_NOT_AVAILABLE", FailureKind.Missing);
             return new(ticket);

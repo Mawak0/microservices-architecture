@@ -26,6 +26,8 @@ const children=[];let stopping=false;
 const send=(r,s,b)=>{r.writeHead(s,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});r.end(JSON.stringify(b));};
 const roles={'demo-admin':['admin'],'demo-observer':['observer'],'demo-checker':['checker'],'demo-checker-2':['checker'],'demo-organizer':['organizer'],'demo-system':['integration']};
 const game=id=>state.games.find(g=>g.id===id);
+const teamNames = ['Команда «Интеграл»', 'Команда «Вектор»', 'Команда «Парабола»'];
+const teamsOf = game => game.teams ?? [{ id: game.teamId, name: game.teamName }];
 async function call(service,path,method='GET',body,role='system',extra={}){
  const headers={authorization:'Bearer demo-'+role,...extra}; if(body!==undefined)headers['content-type']='application/json';if(method!=='GET')headers['Idempotency-Key']??=randomUUID();
  const start=Date.now(); let r;
@@ -39,15 +41,33 @@ async function call(service,path,method='GET',body,role='system',extra={}){
  return {status:r.status,type:r.headers.get('content-type')||'',operation:r.headers.get('Operation-Id'),operationStatus:r.headers.get('Operation-Status'),operationLocation:r.headers.get('Operation-Location'),bytes,json:()=>bytes.length?JSON.parse(bytes):null};
 }
 async function ok(...args){const r=await call(...args);if(r.status>=400)throw Object.assign(Error(r.bytes.toString()),{status:r.status});return r.json();}
-function gameProfile(g){return {...g,taskIds:g.tasks.map(t=>t.id),taskAssignments:g.tasks.map(t=>({taskId:t.id,taskNumber:t.number})),materialSettings:{answerBlankCount:3,taskCardCount:3,taskCardsShared:g.system==='domino',templateKey:g.system+'/v1',templateParameters:{heading:'Олимпиада · '+g.name}},capabilities:{appealsAllowed:g.system!=='domino',modifiersAllowed:g.system==='bonuses'}};}
+function gameProfile(g){return {...g,taskIds:g.tasks.map(t=>t.id),taskAssignments:g.tasks.map(t=>({taskId:t.id,taskNumber:t.number})),materialSettings:{answerBlankCount:3,taskCardCount:3,taskCardsShared:g.system==='domino',...g.materialSettings,templateKey:g.system+'/v1',templateParameters:{heading:'Олимпиада · '+g.name}},capabilities:{appealsAllowed:g.system!=='domino',modifiersAllowed:g.system==='bonuses'}};}
 async function route(req,res){
  const url=new URL(req.url,base),p=url.pathname;let raw='';for await(const c of req){raw+=c;if(raw.length>25000000)throw Error('Image too large');}const b=raw?JSON.parse(raw):{};
  if(p==='/health')return send(res,200,{ready:true});
  if(p==='/vendor/jsqr.js'){res.writeHead(200,{'content-type':'text/javascript'});return res.end(await readFile(join(root,'demo/node_modules/jsqr/dist/jsQR.js')));}
  if(p==='/auth/introspect')return send(res,200,{active:!!roles[b.token],userId:b.token,roles:roles[b.token]||[]});
  if(p==='/clock')return send(res,200,{now:new Date().toISOString()});
+ const plan = p.match(/^\/games\/([^/]+)\/teams\/([^/]+)\/print-plan$/);
+ if(plan){
+   const selected=game(plan[1]);
+   const team=selected && teamsOf(selected).find(t=>t.id===plan[2]);
+   if(!team)return send(res,404,{});
+   const key=team.tournamentTeamId??team.id;
+   const games=state.games.filter(g=>g.tournamentId===selected.tournamentId).reverse().map(g=>{
+     const member=teamsOf(g).find(t=>(t.tournamentTeamId??t.id)===key);
+     return {gameId:g.id,teamId:member?.id};
+   });
+   return send(res,200,{tournamentId:selected.tournamentId,games});
+ }
  if(p.startsWith('/games/')){const g=game(p.split('/')[2]);if(g)return send(res,200,gameProfile(g));}
- if(p.startsWith('/teams/')){const g=state.games.find(g=>g.teamId===p.split('/')[2]);if(g)return send(res,200,{id:g.teamId,gameId:g.id,admitted:true});}
+ if(p.startsWith('/teams/')){
+  const id = p.split('/')[2];
+  for (const game of state.games) {
+   const team = teamsOf(game).find(item => item.id === id);
+   if (team) return send(res, 200, { ...team, gameId: game.id, admitted: true });
+  }
+ }
  if(p.startsWith('/tasks/')){const t=state.games.flatMap(g=>g.tasks).find(t=>t.id===p.split('/')[2]);if(t)return send(res,200,t);}
  if(p.startsWith('/material-templates/'))return send(res,200,{key:decodeURIComponent(p.slice(20)),format:'declarative-v1',answerSheet:[{kind:'field',field:'heading'},{kind:'field',field:'taskNumber'},{kind:'field',field:'blankNumber'},{kind:'field',field:'modifierLabel'},{kind:'qr'},{kind:'answer-area'}],taskSheet:[{kind:'field',field:'taskNumber'},{kind:'field',field:'statement'}]});
  if(p.startsWith('/receipts/')){const r=await call('intake',p);res.writeHead(r.status,{'content-type':r.type});return res.end(r.bytes);}
@@ -62,7 +82,16 @@ async function route(req,res){
  }
  if(p==='/demo/game'&&req.method==='POST'){
   if(!['bonuses','domino','tic-tac-toe'].includes(b.system))return send(res,422,{message:'Выберите игру'});
-  const g={id:randomUUID(),teamId:randomUUID(),name:b.name||'Живая демонстрация',teamName:'Команда «Интеграл»',system:b.system,status:'running',tournamentId:randomUUID(),admissionVersion:1,lateSubmissionAllowed:false,submissionDeadline:new Date(Date.now()+86400000).toISOString(),appealDeadline:new Date(Date.now()+86400000).toISOString(),finishDeadline:new Date(Date.now()+86400000).toISOString(),tasks:[1,2,3].map((n)=>({id:randomUUID(),number:String(n),multipleAnswersAllowed:n===3,checkerHint:n===3?"Подходит любое целое от 8 до 10.":null,statement:n===3?"Назовите целое число между 7 и 11":`Вычислите ${n+1} + ${n+2}`,referenceAnswer:String(2*n+3)}))};
+  if(b.materialSettings && (['answerBlankCount','taskCardCount'].some(key=>!Number.isSafeInteger(b.materialSettings[key])||b.materialSettings[key]<0||b.materialSettings[key]>10000)||typeof b.materialSettings.taskCardsShared!=='boolean'))return send(res,422,{message:'Неверные настройки комплекта'});
+  const previous = b.tournamentGameId && game(b.tournamentGameId);
+  if (b.tournamentGameId && !previous) return send(res,404,{});
+  const teams = teamNames.map((name, i) => {
+    const earlier = previous && teamsOf(previous)[i];
+    const id = randomUUID();
+    return { id, name, tournamentTeamId: earlier?.tournamentTeamId ?? earlier?.id ?? id };
+  });
+  const g={id:randomUUID(),teamId:teams[0].id,name:b.name||'Живая демонстрация',teamName:teams[0].name,teams,system:b.system,status:'running',tournamentId:previous?.tournamentId??randomUUID(),admissionVersion:1,lateSubmissionAllowed:false,submissionDeadline:new Date(Date.now()+86400000).toISOString(),appealDeadline:new Date(Date.now()+86400000).toISOString(),finishDeadline:new Date(Date.now()+86400000).toISOString(),tasks:[1,2,3].map((n)=>({id:randomUUID(),number:String(n),multipleAnswersAllowed:n===3,checkerHint:n===3?"Подходит любое целое от 8 до 10.":null,statement:n===3?"Назовите целое число между 7 и 11":`Вычислите ${n+1} + ${n+2}`,referenceAnswer:String(2*n+3)}))};
+  if(b.materialSettings)g.materialSettings={answerBlankCount:b.materialSettings.answerBlankCount,taskCardCount:b.materialSettings.taskCardCount,taskCardsShared:b.materialSettings.taskCardsShared};
   state.games.unshift(g);await save();await ok('intake','/intake-sessions/'+g.id,'PUT',{admissionVersion:1});await ok('review','/appeal-quotas/'+g.id,'PUT',{limit:2},'admin');return send(res,201,g);
  }
  if(p==='/demo/deadline'&&req.method==='POST'){
@@ -77,7 +106,7 @@ async function route(req,res){
   const path='/'+rest.join('/')+url.search;const r=await call(service,path,req.method,raw?b:undefined,req.headers['x-demo-role']||'admin',{...(req.headers['assignment-token']?{'Assignment-Token':req.headers['assignment-token']}:{}),...(req.headers['idempotency-key']?{'Idempotency-Key':req.headers['idempotency-key']}:{})});
   res.writeHead(r.status,{'content-type':r.type,'cache-control':'no-store',...(r.operation?{'Operation-Id':r.operation,'Operation-Status':r.operationStatus,...(r.operationLocation?{'Operation-Location':'/api/'+service+r.operationLocation}:{})}:{})});return res.end(r.bytes);
  }
- if(p==='/'||p==='/app.js'||p==='/style.css'){const name=p==='/'?'index.html':p.slice(1);res.writeHead(200,{'content-type':name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8'});return res.end(await readFile(join(root,'demo/public',name)));}
+ if(['/', '/app.js', '/answer-sheet.js', '/style.css'].includes(p)){const name=p==='/'?'index.html':p.slice(1);res.writeHead(200,{'content-type':name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8'});return res.end(await readFile(join(root,'demo/public',name)));}
  return send(res,404,{message:'Не найдено'});
 }
 const server=http.createServer((q,r)=>route(q,r).catch(e=>{console.error(e);if(!r.headersSent)send(r,e.status||500,{message:e.message});else r.end();}));

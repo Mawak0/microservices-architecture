@@ -20,7 +20,7 @@ internal sealed class ErrorMiddleware(RequestDelegate next, ILogger<ErrorMiddlew
                 DependencyUnavailableException => (503, "DEPENDENCY_UNAVAILABLE", exception.Message),
                 JsonException => (422, "VALIDATION_ERROR", "The JSON body does not match the contract."),
                 BadHttpRequestException => (422, "VALIDATION_ERROR", "The HTTP body cannot be read."),
-                DomainException domain => (domain.Code is "TEAM_NOT_ADMITTED" or "IDEMPOTENCY_KEY_REUSED" or "PRINT_ASSIGNMENT_STALE" ? 409 : 422, domain.Code, domain.Message),
+                DomainException domain => (domain.Code is "KIT_NOT_READY" or "TEAM_NOT_ADMITTED" or "IDEMPOTENCY_KEY_REUSED" or "PRINT_ASSIGNMENT_STALE" ? 409 : 422, domain.Code, domain.Message),
                 _ => (500, "INTERNAL_ERROR", "The operation could not be completed.")
             };
             if (status == 500) logger.LogError(exception, "Unhandled material-service error");

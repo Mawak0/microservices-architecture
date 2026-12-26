@@ -13,16 +13,17 @@ internal sealed class OutboxRepository(PostgresScope db) : IOutboxRepository
     public async Task<OutboxDelivery?> ClaimAsync(string workerToken, DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken ct)
     {
         string? eventId = null, json = null;
+        int attempt = 0;
         await using (var command = db.Command("""
-            SELECT event_id,event_json FROM outbox WHERE delivered=0 AND available_at<=@now
-                AND (lease_until IS NULL OR lease_until<=@now) ORDER BY available_at,event_id LIMIT 1
+            SELECT event_id,event_json,attempts FROM outbox WHERE delivered=0 AND available_at<=@now
+                AND (lease_until IS NULL OR lease_until<=@now) ORDER BY available_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED
             """, ("@now", PostgresScope.Timestamp(now))))
         await using (var reader = await command.ExecuteReaderAsync(ct))
-            if (await reader.ReadAsync(ct)) { eventId = reader.GetString(0); json = reader.GetString(1); }
+            if (await reader.ReadAsync(ct)) { eventId = reader.GetString(0); json = reader.GetString(1); attempt = Math.Min(reader.GetInt32(2), 127) + 1; }
         if (eventId is null) return null;
-        await db.ExecuteAsync("UPDATE outbox SET worker_token=@worker,lease_until=@lease WHERE event_id=@id", ct,
-            ("@worker", workerToken), ("@lease", PostgresScope.Timestamp(leaseUntil)), ("@id", eventId));
-        return new(EventSerialization.Deserialize(json!), workerToken);
+        await db.ExecuteAsync("UPDATE outbox SET worker_token=@worker,lease_until=@lease,attempts=@attempt WHERE event_id=@id", ct,
+            ("@attempt", attempt), ("@worker", workerToken), ("@lease", PostgresScope.Timestamp(leaseUntil)), ("@id", eventId));
+        return new(EventSerialization.Deserialize(json!), workerToken, attempt);
     }
     public Task CompleteAsync(string eventId, string workerToken, CancellationToken ct) => db.ExecuteAsync(
         "UPDATE outbox SET delivered=1,worker_token=NULL,lease_until=NULL WHERE event_id=@id AND worker_token=@worker", ct,

@@ -58,6 +58,13 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
     return enqueue('Печатные материалы', '/print-jobs', { gameId: game.id, teamId: team || null, blankIds, taskIds });
   }
 
+  async function tournament() {
+    setProblem('');
+    const path = filterUrl('/tournament-pdf', { gameId: game.id, teamId: team });
+    const blob = await api.artifact('materials', path);
+    download(blob, 'tournament-' + team + '.pdf');
+  }
+
   async function warmUp() {
     if (!window.confirm('Подготовить PDF для всех команд с выпущенными комплектами?')) return;
     let prepared = 0;
@@ -96,6 +103,8 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
           setTeam={value => { setTeam(value); setOffset(0); setPrintOffset(0); select([]); setNotice(''); }}
           setTask={value => { setTask(value); setOffset(0); select([]); setNotice(''); }}/>
       </div>
+      {can(actor, 'admin') && <button className="quiet" disabled={working || !online || !team}
+        onClick={() => void safely(tournament)}>Скачать PDF команды за турнир</button>}
       {problem && <p role="alert">{problem}</p>}
       {notice && <p role="status">{notice}</p>}
       {blanks.error != null && <p role="status">Список бланков недоступен.</p>}

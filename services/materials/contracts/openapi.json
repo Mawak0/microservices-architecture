@@ -804,11 +804,30 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "gameId",
+            "in": "query",
+            "description": "Шлюз передаёт проверенную игру. Если операция относится к другой игре или её игра неизвестна, сервис возвращает 404.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Состояние, число попыток, следующая попытка, причина отказа и идентификатор результата. Без тела исходного запроса и секретов.",
+            "headers": {
+              "Operation-Game-Verified": {
+                "description": "Возвращается со значением true после проверки переданного gameId.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -915,6 +934,78 @@
             "description": "Доступ запрещён"
           }
         }
+      }
+    },
+    "/tournament-pdf": {
+      "get": {
+        "operationId": "tournamentPdf",
+        "x-roles": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "Полные комплекты команды в порядке игр организатора",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "409": {
+            "description": "Конфликт состояния"
+          },
+          "422": {
+            "description": "Ошибка проверки запроса"
+          }
+        },
+        "parameters": [
+          {
+            "name": "gameId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query"
+          },
+          {
+            "name": "teamId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query"
+          },
+          {
+            "name": "tournamentId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "query"
+          },
+          {
+            "in": "query",
+            "name": "allowedGame",
+            "required": true,
+            "explode": true,
+            "style": "form",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        ]
       }
     }
   },
@@ -1152,6 +1243,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "kitId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "Полный комплект: сервер использует его бланки, количество карточек и режим общего использования. При kitId оба массива выбора должны быть пустыми; teamId должен совпадать с командой комплекта."
           }
         }
       },

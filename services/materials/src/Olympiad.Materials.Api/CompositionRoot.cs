@@ -26,6 +26,8 @@ internal static class CompositionRoot
         builder.Services.AddSingleton<IMaterialWorklistReader, MaterialWorklistReader>();
         builder.Services.AddSingleton<IBlankTokenProtector>(new HmacBlankTokenProtector(key));
         builder.Services.AddSingleton<IPdfRenderer, PdfSharpMaterialRenderer>();
+        builder.Services.AddSingleton<ICombinedPdf, PdfSharpMaterialRenderer>();
+        builder.Services.AddSingleton<TournamentPdf>();
         string S3Setting(string key) => config["S3:" + key] ?? throw new InvalidOperationException("Configure S3:" + key);
         var s3Client = new S3Options(S3Setting("Endpoint"), S3Setting("Region"), S3Setting("AccessKey"), S3Setting("SecretKey"), "print-materials").CreateClient();
         builder.Services.AddSingleton(s3Client);
@@ -45,6 +47,7 @@ internal static class CompositionRoot
             return new(client);
         }
         builder.Services.AddSingleton<IIdentityGateway>(new HttpIdentityGateway(Dependency("Identity")));
+        builder.Services.AddSingleton<IPrintProgramme>(new HttpPrintProgramme(Dependency("Games")));
         builder.Services.AddSingleton<IGameMaterialsGateway>(new HttpGameMaterialsGateway(Dependency("Games")));
         builder.Services.AddSingleton<ITeamAdmissionGateway>(new HttpTeamAdmissionGateway(Dependency("Teams")));
         builder.Services.AddSingleton<ITaskStatementGateway>(new HttpTaskStatementGateway(Dependency("Tasks")));

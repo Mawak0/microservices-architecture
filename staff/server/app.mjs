@@ -4,7 +4,7 @@ import { Sessions } from './session.mjs';
 import { belongsToGame, directoryContains } from './game-access.mjs';
 
 const routes = {
-  materials: new Set(['blanks', 'kits', 'print-jobs', 'operations']),
+  materials: new Set(['tournament-pdf', 'blanks', 'kits', 'print-jobs', 'operations']),
   intake: new Set(['receipts', 'operations']),
   review: new Set(['task-statistics', 'rechecks', 'checks', 'review-queues', 'appeals', 'appeal-quotas', 'retakes', 'operations']),
 };
@@ -144,18 +144,23 @@ export function app(config, identity, { send = fetch, read = readFile, root = 'd
         if (request.headers['x-staff-actor'] !== session.actorId)
           throw new RequestError(409, 'SESSION_CHANGED');
 
+        const operationStatus = segment === 'operations';
+        if (operationStatus && (method !== 'GET' || rest.length !== 1))
+          throw new RequestError(404, 'NOT_FOUND');
+
+        const gameId = request.headers['x-staff-game'];
+        if (!gameId) throw new RequestError(403, 'GAME_ACCESS_DENIED');
+        const directoryData = await accessFor(session, method);
+        if (!directoryContains(directoryData, gameId))
+          throw new RequestError(403, 'GAME_ACCESS_DENIED');
+
         const serviceBase = config.services[service].replace(/\/?$/, '/');
         const destination = new URL([segment, ...rest].join('/') + url.search, serviceBase);
         const headers = new Headers({ Authorization: 'Bearer ' + session.token });
         const bytes = method === 'GET' ? undefined : await body(request);
-        if (segment === 'operations') {
-          if (method !== 'GET' || rest.length !== 1) throw new RequestError(404, 'NOT_FOUND');
+        if (operationStatus) {
+          destination.search = new URLSearchParams({ gameId }).toString();
         } else {
-          const gameId = request.headers['x-staff-game'];
-          if (!gameId) throw new RequestError(403, 'GAME_ACCESS_DENIED');
-          const directoryData = await accessFor(session, method);
-          if (!directoryContains(directoryData, gameId))
-            throw new RequestError(403, 'GAME_ACCESS_DENIED');
           const allowed = await belongsToGame({ service, segment, rest, method, url, bytes, gameId }, async path => {
             const result = await send(new URL(path, serviceBase), {
               headers, redirect: 'error', signal: AbortSignal.timeout(8_000),
@@ -165,14 +170,33 @@ export function app(config, identity, { send = fetch, read = readFile, root = 'd
             return result.ok ? await result.json() : undefined;
           });
           if (!allowed) throw new RequestError(403, 'GAME_ACCESS_DENIED');
+          if (service === 'materials' && segment === 'tournament-pdf') {
+            const tournament = directoryData.tournaments.find(t => t.games.some(g => g.id === gameId));
+            const teams = url.searchParams.getAll('teamId');
+            const selected = tournament?.games.find(g => g.id === gameId);
+            if (method !== 'GET' || rest.length || !tournament?.id || teams.length !== 1 ||
+                !selected.teams?.some(team => team.id === teams[0]))
+              throw new RequestError(403, 'GAME_ACCESS_DENIED');
+            // Never forward the browser's tournament or allow-list.
+            const params = new URLSearchParams({ gameId, teamId: teams[0], tournamentId: tournament.id });
+            for (const game of tournament.games) params.append('allowedGame', game.id);
+            destination.search = params.toString();
+          }
+          for (const name of forwardedRequestHeaders)
+            if (request.headers[name]) headers.set(name, request.headers[name]);
         }
-        for (const name of forwardedRequestHeaders)
-          if (request.headers[name]) headers.set(name, request.headers[name]);
         const remote = await send(destination, {
           method, headers, body: bytes,
           redirect: 'error', signal: AbortSignal.timeout(24_000),
         });
-        return await relay(remote, response, method === 'GET');
+        if (operationStatus) {
+          if (remote.status === 404) throw new RequestError(404, 'NOT_FOUND');
+          if (remote.ok && remote.headers.get('Operation-Game-Verified') !== 'true') {
+            await remote.body?.cancel();
+            throw new RequestError(503, 'SERVICE_UNAVAILABLE');
+          }
+        }
+        return await relay(remote, response, method === 'GET' && !operationStatus);
       }
       if (method === 'GET' && url.pathname === '/') {
         const index = await read(join(root, 'index.html'));

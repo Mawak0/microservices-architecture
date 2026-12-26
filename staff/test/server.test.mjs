@@ -63,6 +63,7 @@ it('exchanges the code once and proxies only data for the current user and sessi
     finish: vi.fn(async () => ({ token: 'observer-token', lifetime: 600 })),
   };
   let allowed = true;
+  let verifiesGame = true;
   const send = vi.fn(async (url, options) => {
     if (url === env.STAFF_IDENTITY_URL) {
       expect(options.headers.Authorization).toBe('Bearer integration');
@@ -70,12 +71,20 @@ it('exchanges the code once and proxies only data for the current user and sessi
     }
     if (url === env.STAFF_DIRECTORY_URL) {
       expect(options.headers.Authorization).toBe('Bearer observer-token');
-      return Response.json({ tournaments: [{ games: allowed ? [{ id: 'game' }] : [] }] });
+      return Response.json({ tournaments: [{ id: 'cup', games: allowed ? [{ id: 'game', teams: [{ id: 'alpha' }] }, { id: 'other-game' }] : [] }] });
     }
     if (String(url) === 'http://intake/receipts?gameId=game') {
       expect(options.headers.get('Authorization')).toBe('Bearer observer-token');
       return new Response(null, { status: 304, headers: { ETag: '"scope"', 'Cache-Control': 'private, no-cache' } });
     }
+    if (String(url) === 'http://intake/operations/one?gameId=game') {
+      expect(options.headers.get('Authorization')).toBe('Bearer observer-token');
+      expect(options.headers.get('If-None-Match')).toBeNull();
+      return Response.json({ status: 'Completed' }, {
+        headers: verifiesGame ? { 'Operation-Game-Verified': 'true' } : {},
+      });
+    }
+    if (String(url) === 'http://intake/operations/one?gameId=other-game') return new Response(null, { status: 404 });
     return Response.json({ id: 'original' }, { status: 201, headers: {
       'Operation-Location': '/operations/one', 'Operation-Status': 'AwaitingCheckpoint',
     } });
@@ -112,6 +121,12 @@ it('exchanges the code once and proxies only data for the current user and sessi
     expect((await call('/api/intake/receipts', { headers: { ...headers, 'X-Staff-Actor': 'ivan' } })).status).toBe(409);
     expect((await call('/api/review/integrations/receipts', { headers })).status).toBe(404);
     expect((await call('/api/intake/receipts', { method: 'POST', headers: { Cookie } })).status).toBe(403);
+    const bundle = '/api/materials/tournament-pdf?gameId=game&teamId=';
+    expect((await call(bundle + 'unlisted', { headers })).status).toBe(403);
+    await call(bundle + 'alpha&allowedGame=forged&tournamentId=other', { headers });
+    expect(String(send.mock.calls.at(-1)[0])).toBe(
+      'http://materials/tournament-pdf?gameId=game&teamId=alpha&tournamentId=cup&allowedGame=game&allowedGame=other-game');
+    expect((await call('/api/review/task-statistics?gameId=other-game', { headers })).status).toBe(403);
     // Keep the first directory read pending until the second request enters the gateway.
     let release;
     const pause = new Promise(resolve => { release = resolve; });
@@ -122,13 +137,13 @@ it('exchanges the code once and proxies only data for the current user and sessi
       if (url === env.STAFF_DIRECTORY_URL) { await pause; }
       return normal(url, options);
     });
-    const before = send.mock.calls.length;
+    const lookupsBefore = send.mock.calls.length;
     const reads = [1, 2].map(() => call('/api/intake/receipts?gameId=game', { headers }));
     try {
       await vi.waitFor(() => expect(entered).toHaveBeenCalledTimes(2));
     } finally { server.off('request', entered); release(); }
     await Promise.all(reads);
-    expect(send.mock.calls.slice(before).filter(([url]) => url === env.STAFF_DIRECTORY_URL)).toHaveLength(1);
+    expect(send.mock.calls.slice(lookupsBefore).filter(([url]) => url === env.STAFF_DIRECTORY_URL)).toHaveLength(1);
     send.mockImplementation(normal);
     const cached = await call('/api/intake/receipts?gameId=game', { headers: { ...headers, 'If-None-Match': '"scope"' } });
     expect(cached.status).toBe(304);
@@ -147,6 +162,28 @@ it('exchanges the code once and proxies only data for the current user and sessi
     expect(mutation.headers.get('operation-location')).toBe('/operations/one');
     expect(mutation.headers.get('cache-control')).toBe('no-store');
     expect(await mutation.json()).toEqual({ id: 'original' });
+
+    const statusPath = '/api/intake/operations/one';
+    const status = await call(statusPath + '?gameId=other-game', { headers: { ...headers, 'If-None-Match': '*' } });
+    expect(status.status).toBe(200);
+    expect(status.headers.get('cache-control')).toBe('no-store');
+    expect(await status.json()).toEqual({ status: 'Completed' });
+    const different = await call(statusPath, { headers: { ...headers, 'X-Staff-Game': 'other-game' } });
+    expect(different.status).toBe(404);
+    expect(await different.json()).toEqual({ code: 'NOT_FOUND' });
+    verifiesGame = false;
+    expect((await call(statusPath, { headers })).status).toBe(503);
+
+    const { 'X-Staff-Game': _, ...unscoped } = headers;
+    const statusCalls = () => send.mock.calls.filter(([url]) => String(url).includes('/operations/')).length;
+    const before = statusCalls();
+    expect((await call(statusPath, { headers: unscoped })).status).toBe(403);
+    allowed = false;
+    const denied = await call(statusPath, { headers });
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({ code: 'GAME_ACCESS_DENIED' });
+    expect(statusCalls()).toBe(before);
+
     expect((await call('/auth/logout', { method: 'POST', headers })).status).toBe(204);
     expect((await call('/api/session', { headers })).status).toBe(401);
   } finally {
