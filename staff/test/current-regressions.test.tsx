@@ -24,7 +24,7 @@ it('previous account draft must not be destroyed after account switching',async(
   await screen.findByAltText('Снимок для отправки');
   await waitFor(()=>expect(screen.getByRole<HTMLButtonElement>('button',{name:'Снимок чёткий — отправить'}).disabled).toBe(false));
   owner='replacement';
-  fireEvent.click(screen.getByRole('button',{name:'Снять заново'}));
+  fireEvent.click(screen.getByRole('button',{name:'Переснять'}));
   await waitFor(()=>expect(screen.queryByAltText('Снимок для отправки')).toBeNull());
   expect((await store.loadDrafts(actor.id,game.id)).map(x=>x.key)).toContain('audit-snapshot');
 });
@@ -63,6 +63,7 @@ it('admin must not allow another retake while original access-denied command rem
   URL.createObjectURL=vi.fn(()=> 'blob:photo'); URL.revokeObjectURL=vi.fn();
   const props={actor:{id:'admin',roles:['admin']},game,api,queue,jobs:[job],online:true,setDirty:vi.fn()} as unknown as Workstation;
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Проверки' }));
   fireEvent.click(await screen.findByRole('button',{name:'Открыть задачу 1'}));
   await screen.findByRole('img',{name:'Версия 1'});
   expect(screen.getByRole<HTMLButtonElement>('button',{name:'Запросить пересъёмку',exact:true}).disabled).toBe(true);

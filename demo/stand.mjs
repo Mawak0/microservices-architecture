@@ -1,3 +1,4 @@
+import { cabinet } from './cabinet.mjs';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
 import {readFile,writeFile,mkdir,open} from 'node:fs/promises';
@@ -42,10 +43,44 @@ async function call(service,path,method='GET',body,role='system',extra={}){
 }
 async function ok(...args){const r=await call(...args);if(r.status>=400)throw Object.assign(Error(r.bytes.toString()),{status:r.status});return r.json();}
 function gameProfile(g){return {...g,taskIds:g.tasks.map(t=>t.id),taskAssignments:g.tasks.map(t=>({taskId:t.id,taskNumber:t.number})),materialSettings:{answerBlankCount:3,taskCardCount:3,taskCardsShared:g.system==='domino',...g.materialSettings,templateKey:g.system+'/v1',templateParameters:{heading:'Олимпиада · '+g.name}},capabilities:{appealsAllowed:g.system!=='domino',modifiersAllowed:g.system==='bonuses'}};}
+let unavailableUntil = 0;
+const staff = cabinet({
+  root, services: serviceUrls, roles,
+  async completion(id) {
+    if (game(id)?.status !== 'submission-closed') return;
+    try {
+      const result = await ok('review', '/games/' + encodeURIComponent(id) + '/completion');
+      return result.complete;
+    } catch { return undefined; }
+  },
+  directory() {
+    const groups = new Map();
+    for (const g of state.games) {
+      const id = g.tournamentId || g.id;
+      if (!groups.has(id)) groups.set(id, { id, name: 'Турнир · ' + g.name, games: [] });
+      groups.get(id).games.push({ id:g.id, name:g.name, teams:teamsOf(g),
+        tasks:g.tasks.map(({id,number})=>({id,number})), capabilities:gameProfile(g).capabilities,
+        submissionClosed:g.status === 'submission-closed' });
+    }
+    return { tournaments:[...groups.values()] };
+  },
+  record(entry) { state.requests.unshift(entry); state.requests.length = Math.min(state.requests.length, 100); },
+});
 async function route(req,res){
- const url=new URL(req.url,base),p=url.pathname;let raw='';for await(const c of req){raw+=c;if(raw.length>25000000)throw Error('Image too large');}const b=raw?JSON.parse(raw):{};
+ const url=new URL(req.url,base),p=url.pathname;
+ // Keep the scripted API for CLI smoke tests. Browser requests from the cabinet
+ // always go through the same authenticated gateway as the working installation.
+ if(p==='/' || p.startsWith('/assets/') || p==='/auth/logout' || p==='/demo/switch' ||
+    p==='/api/session' || p==='/api/context' || (p.startsWith('/api/') && req.headers['x-staff-actor'] !== undefined))
+   return staff(req,res,p);
+ if (p === '/demo/outage' && req.method === 'POST') {
+   if (req.headers.origin !== 'http://' + req.headers.host) return send(res,403,{});
+   unavailableUntil = Date.now() + 30000;
+   return send(res,200,{unavailableUntil});
+ }
+ let raw='';for await(const c of req){raw+=c;if(raw.length>25000000)throw Error('Image too large');}const b=raw?JSON.parse(raw):{};
  if(p==='/health')return send(res,200,{ready:true});
- if(p==='/vendor/jsqr.js'){res.writeHead(200,{'content-type':'text/javascript'});return res.end(await readFile(join(root,'demo/node_modules/jsqr/dist/jsQR.js')));}
+
  if(p==='/auth/introspect')return send(res,200,{active:!!roles[b.token],userId:b.token,roles:roles[b.token]||[]});
  if(p==='/clock')return send(res,200,{now:new Date().toISOString()});
  const plan = p.match(/^\/games\/([^/]+)\/teams\/([^/]+)\/print-plan$/);
@@ -72,6 +107,7 @@ async function route(req,res){
  if(p.startsWith('/material-templates/'))return send(res,200,{key:decodeURIComponent(p.slice(20)),format:'declarative-v1',answerSheet:[{kind:'field',field:'heading'},{kind:'field',field:'taskNumber'},{kind:'field',field:'blankNumber'},{kind:'field',field:'modifierLabel'},{kind:'qr'},{kind:'answer-area'}],taskSheet:[{kind:'field',field:'taskNumber'},{kind:'field',field:'statement'}]});
  if(p.startsWith('/receipts/')){const r=await call('intake',p);res.writeHead(r.status,{'content-type':r.type});return res.end(r.bytes);}
  if(p==='/events'){
+  if(Date.now() < unavailableUntil)return send(res,503,{code:'DEMO_OUTAGE'});
   if(req.method!=='POST'||typeof b?.eventId!=='string'||!b.eventId.trim())return send(res,422,{code:'VALIDATION_ERROR'});
   if(!await events.record(b))return send(res,409,{code:'EVENT_ID_REUSED'});
   return send(res,202,{accepted:true});
@@ -106,7 +142,7 @@ async function route(req,res){
   const path='/'+rest.join('/')+url.search;const r=await call(service,path,req.method,raw?b:undefined,req.headers['x-demo-role']||'admin',{...(req.headers['assignment-token']?{'Assignment-Token':req.headers['assignment-token']}:{}),...(req.headers['idempotency-key']?{'Idempotency-Key':req.headers['idempotency-key']}:{})});
   res.writeHead(r.status,{'content-type':r.type,'cache-control':'no-store',...(r.operation?{'Operation-Id':r.operation,'Operation-Status':r.operationStatus,...(r.operationLocation?{'Operation-Location':'/api/'+service+r.operationLocation}:{})}:{})});return res.end(r.bytes);
  }
- if(['/', '/app.js', '/answer-sheet.js', '/style.css'].includes(p)){const name=p==='/'?'index.html':p.slice(1);res.writeHead(200,{'content-type':name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8'});return res.end(await readFile(join(root,'demo/public',name)));}
+ if(['/panel.js', '/answer-sheet.js', '/panel.css'].includes(p)){const name=p.slice(1);res.writeHead(200,{'content-type':name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8'});return res.end(await readFile(join(root,'demo/public',name)));}
  return send(res,404,{message:'Не найдено'});
 }
 const server=http.createServer((q,r)=>route(q,r).catch(e=>{console.error(e);if(!r.headersSent)send(r,e.status||500,{message:e.message});else r.end();}));

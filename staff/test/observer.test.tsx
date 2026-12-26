@@ -107,7 +107,7 @@ it('captures from a live camera and stops tracks when leaving', async () => {
   fireEvent.click(capture);
   const send = await screen.findByRole<HTMLButtonElement>('button', { name: 'Снимок чёткий — отправить' });
   await waitFor(() => expect(send.disabled).toBe(false));
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   unmount();
   expect(stop).toHaveBeenCalledTimes(1);
 });
@@ -172,9 +172,9 @@ it('restores an unconfirmed capture after leaving the screen and requires confir
   render(<ScanWorkplace {...props}/>);
   await screen.findByAltText('Снимок для отправки');
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   expect(drafts.clearDraft).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   await waitFor(() => expect(screen.queryByAltText('Снимок для отправки')).toBeNull());
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(drafts.clearDraft).toHaveBeenCalledWith('alice', 'game', key);
@@ -233,7 +233,7 @@ it('restores the original bytes and key when a pending preview is abandoned and 
   expect((await stored(store))?.key).toBe(original!.key);
   expect(queue.enqueue).not.toHaveBeenCalled();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   await waitFor(() => expect(screen.queryByAltText('Снимок для отправки')).toBeNull());
   await act(async () => pending.resolve({ ...preview, teamId: 'outdated' }));
   expect(await stored(store)).toBeUndefined();
@@ -303,7 +303,7 @@ it('does not delete another tab’s replacement draft on a stale discard or subm
   await store.clearDraft('alice', 'game', old.key);
   await store.saveDraft('alice', 'game', second);
   vi.spyOn(window, 'confirm').mockReturnValue(true);
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   await waitFor(() => expect(screen.getByAltText('Снимок для отправки').getAttribute('src')).toBe(second.scan.url));
   expect(await stored(store)).toEqual(second);
 

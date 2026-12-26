@@ -34,6 +34,7 @@ function adminContext() {
 it('hides the previous team’s review cases while the new filter is loading',async()=>{
   const {props,hold}=adminContext();
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Проверки' }));
   await screen.findByRole('button',{name:'Открыть задачу 1'});
   hold();
   fireEvent.change(screen.getByLabelText('Команда'),{target:{value:'t2'}});
@@ -44,6 +45,7 @@ it('reconciles locally staged admin retake after the outbox row disappears befor
   URL.createObjectURL=vi.fn(()=> 'blob:photo'); URL.revokeObjectURL=vi.fn();
   vi.spyOn(window,'confirm').mockReturnValue(true);
   const view=render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Проверки' }));
   fireEvent.click(await screen.findByRole('button',{name:'Открыть задачу 1'}));
   const request=await screen.findByRole('button',{name:'Запросить пересъёмку',exact:true});
   await waitFor(()=>expect((request as HTMLButtonElement).disabled).toBe(false));
