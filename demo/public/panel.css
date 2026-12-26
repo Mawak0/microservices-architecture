@@ -11,3 +11,8 @@
 .demo-panel [aria-pressed=true] { background:var(--soft); color:var(--primary); border-color:var(--primary) }
 .demo-panel ol { overflow-wrap:anywhere; padding-left:1.4rem; margin:0; font-size:.9rem }
 .demo-panel [data-game] { padding-block:1rem; border-block:1px solid var(--edge) }
+@media (max-width:580px) {
+  .topbar .demo-open { padding:.35rem .5rem; font-size:.82rem }
+  .topbar .demo-open span { display:none }
+}
+.demo-open { gap:0 }

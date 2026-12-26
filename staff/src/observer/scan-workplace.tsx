@@ -214,7 +214,7 @@ export function ScanWorkplace(ctx: Workstation) {
           {retakes.error != null && <p role="status">Список пересъёмок недоступен.</p>}
         </div>
       </details>
-      <details className="pop"><summary>Настройки<Icon name="down"/></summary>
+      <details className="pop"><summary>Настройки<Icon name="settings"/></summary>
         <div className="flyout stack">
           <label><input type="checkbox" checked={automatic === 'yes'} onChange={e => setAuto(e.target.checked ? 'yes' : 'no')}/>Автосъёмка по QR</label>
           <label><input type="checkbox" checked={feedback === 'yes'} onChange={e => vibrate(e.target.checked ? 'yes' : 'no')}/>Вибрация при добавлении в очередь</label>
@@ -284,7 +284,7 @@ export function ScanWorkplace(ctx: Workstation) {
       {unsaved ? <div className="stack">
         <p role="alert">Снимок пока не сохранён на устройстве. Не закрывайте страницу; повторите сохранение.</p>
         <button className="quiet" disabled={busy} onClick={() => void retrySave()}>Повторить сохранение снимка</button>
-      </div> : <p role="status">Снимок сохранён на устройстве до подтверждения отправки.</p>}
+      </div> : <p className="saved-info" role="status">Снимок сохранён на устройстве до подтверждения отправки.</p>}
       <p>{blank || retake
         ? (game.teams.find(t => t.id === (blank ?? retake)?.teamId)?.name ?? (blank ?? retake)?.teamId) + ' · задача ' + (blank ?? retake)?.taskNumber
         : 'QR прочитан.'}
@@ -295,7 +295,7 @@ export function ScanWorkplace(ctx: Workstation) {
       {!unsaved && validation === 'rejected' && <p role="alert">{message(draft.validationError ?? 'RETAKE_CONFLICT')}</p>}
       <div className="stack actions">
         <button disabled={busy || !canSend} onClick={() => void send()}>Снимок чёткий — отправить</button>
-        {!unsaved && validation !== 'verified' && <button className="quiet" disabled={busy || !online || validation === 'checking' || storageError}
+        {!unsaved && validation !== 'verified' && validation !== 'checking' && <button className="quiet" disabled={busy || !online || storageError}
           onClick={capture.refresh}>Повторить проверку</button>}
         <button className="quiet" disabled={busy || restoring} onClick={() => void discard()}>Переснять</button>
       </div>

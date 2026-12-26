@@ -18,7 +18,7 @@ async function request(path, data, role) {
 class DemoTools extends HTMLElement {
   connectedCallback() {
     this.innerHTML = `
-      <button class="demo-open">Деморежим</button>
+      <button class="demo-open">Демо<span>режим</span></button>
       <dialog class="demo-panel" aria-label="Демонстрация">
         <div class="row"><h2>Демонстрация</h2><button class="quiet" data-close aria-label="Закрыть">×</button></div>
         <div class="row tabs"><button class="quiet">Пользователь</button><button class="quiet">Сценарии</button><button class="quiet">События и HTTP</button></div>
@@ -57,10 +57,15 @@ class DemoTools extends HTMLElement {
     const run = async action => {
       if (locked) return;
       locked = true;
+      const controls = [...dialog.querySelectorAll('button:not([data-close])')];
+      controls.forEach(button => { button.disabled = true; });
       status.textContent = '';
       try { await action(); }
       catch (error) { status.textContent = error.message; }
-      finally { locked = false; }
+      finally {
+        controls.forEach(button => { button.disabled = false; });
+        locked = false;
+      }
     };
     const switching = () => {
       if (this.dataset.locked === 'true') throw Error('Завершите сохранение снимка.');

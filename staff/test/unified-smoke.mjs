@@ -219,6 +219,15 @@ try {
   await login('admin');
   await menu('Администрирование');
   await sizes('Обзор');
+  await picker.selectOption(other.id);
+  await page.locator('.demo-open').click();
+  await click('Сценарии');
+  // Click immediately, while the list of available blanks may still be loading.
+  await click('Закрыть приём');
+  await page.locator('dialog [role=status]').filter({ hasText: 'Приём закрыт' }).waitFor();
+  await page.locator('[data-close]').click();
+  await menu('Проверка ответов');
+  await page.getByText('Проверка завершена.').waitFor({ timeout: 35_000 });
   assert.deepEqual(errors, []);
   console.log('PASS Вердикт, история, пересъёмка и апелляция другого сотрудника');
 } catch (error) {

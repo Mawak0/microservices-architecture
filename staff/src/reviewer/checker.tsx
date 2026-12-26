@@ -347,6 +347,7 @@ export function Checker({ api, game, games, queue, online, jobs, setDirty }: Wor
     setReason('');
   }
 
+  const complete = online && !work && !counts.error && (game.reviewComplete || counts.data?.complete);
   return <div className="checker">
     <h1 className="sr">Проверка ответов</h1>
     <div className="row lane">
@@ -357,13 +358,12 @@ export function Checker({ api, game, games, queue, online, jobs, setDirty }: Wor
     </div>
     {error && <p role="alert">{error}</p>}
     <RetakeConflicts api={api} jobs={checkerRetakes} online={online}/>
-    {status && online && <p role="status">{status}</p>}
-    {!work && online && !counts.error && !status && <p role="status">{
-      !counts.data ? 'Загрузка очередей…' : (game.reviewComplete || counts.data.complete) ? 'Проверка завершена.'
-        : !counts.data[lane === 'checks' ? 'answers' : 'appeals']
+    {complete ? <p role="status">Проверка завершена.</p> : status && online && <p role="status">{status}</p>}
+    {!work && online && !counts.error && !complete && !status && <p role="status">{
+      !counts.data ? 'Загрузка очередей…' : !counts.data[lane === 'checks' ? 'answers' : 'appeals']
           ? 'В очереди пока нет заданий. Список обновится автоматически.' : null
     }</p>}
-    {!work ? <section className="panel start-check"><h2>{lane === 'checks' ? 'Очередь ответов' : 'Рассмотрение апелляций'}</h2><button disabled={!online || busy || (!!transition && (!result || pending(result)))} onClick={() => void run(async () => {
+    {!work ? <section className="panel start-check"><h2>{lane === 'checks' ? 'Очередь ответов' : 'Рассмотрение апелляций'}</h2><button disabled={complete || !online || busy || (!!transition && (!result || pending(result)))} onClick={() => void run(async () => {
       continueAfter(undefined);
       await pick(transition?.completedToken);
     })}>Взять следующую карточку</button></section> :

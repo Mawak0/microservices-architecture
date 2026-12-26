@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 const icons = {
+  settings: 'M3 7h6m4 0h8M3 17h10m4 0h4M9 4v6h4V4zM13 14v6h4v-6z',
   menu: 'M3 6h18M3 12h18M3 18h18',
   full: 'M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5',
   exit: 'M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5',

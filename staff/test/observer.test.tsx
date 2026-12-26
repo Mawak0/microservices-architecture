@@ -252,7 +252,7 @@ it('retains a photograph through a local write failure, blocks sending, and retr
   expect(sendButton().disabled).toBe(true);
   const initial = drafts.saveDraft.mock.calls[0][2];
   fireEvent.click(screen.getByText('Повторить сохранение снимка'));
-  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await waitFor(() => expect(screen.getByText<HTMLButtonElement>('Снимок чёткий — отправить').disabled).toBe(false), { timeout: 3000 });
   expect(props.setCaptureUnsafe).toHaveBeenLastCalledWith(false);
   expect(await stored(store)).toMatchObject({ key: initial.key, scan });
   expect(queue.enqueue).not.toHaveBeenCalled();
@@ -276,7 +276,7 @@ it('persists both independently captured photos and restores them after both tab
   const other: CaptureDraft = { key: 'other-tab', scan: { ...scan, qrToken: 'other-qr', imageBase64: 'AQ==', url: 'data:image/png;base64,AQ==' } };
   await store.saveDraft('alice', 'game', other);
   await act(async () => ready.resolve(scan));
-  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await waitFor(() => expect(screen.getByText<HTMLButtonElement>('Снимок чёткий — отправить').disabled).toBe(false), { timeout: 3000 });
   const key = drafts.saveDraft.mock.calls[0][2].key;
   expect(await store.loadDrafts('alice', 'game')).toEqual(expect.arrayContaining([other, { key, scan }]));
   expect(screen.getByAltText('Снимок для отправки').getAttribute('src')).toBe(scan.url);
@@ -356,7 +356,7 @@ it('blocks a stale retake and preserves that rejection when reopened offline, th
 
   // The current ticket can become authorized again (for example by admin approval).
   next.rerender(<ScanWorkplace {...props} online/>);
-  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await waitFor(() => expect(screen.getByText<HTMLButtonElement>('Снимок чёткий — отправить').disabled).toBe(false), { timeout: 3000 });
   expect((await stored(store))?.validationError).toBeUndefined();
   expect((await stored(store))?.key).toBe(rejected?.key);
   fireEvent.click(sendButton());

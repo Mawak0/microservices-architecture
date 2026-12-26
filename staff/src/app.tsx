@@ -291,6 +291,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
         {!sessionExpired && <details className="outbox pop">
           <summary className={jobs.some(j => j.state === 'conflict') ? 'attention' : ''}>
           <Icon name="cloud"/><span>Отправка · {jobs.filter(pendingJob).length}</span>
+          <b className="compact-count" aria-hidden="true">{jobs.filter(pendingJob).length}</b>
           {jobs.some(j => j.state === 'conflict') && <b>!</b>}
         </summary><div className="flyout">
           <h2>Очередь отправки</h2>
