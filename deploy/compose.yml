@@ -85,6 +85,7 @@ services:
       Monitoring__Profile: ${MONITORING_PROFILE:-default}
       ImageCache__Redis: photos:6379
       ImageCache__LocalMiB: ${IMAGE_CACHE_LOCAL_MIB:-32}
+      Workflows__SeparateLargeRequests: "${INTAKE_SEPARATE_LARGE_REQUESTS:-false}"
       Storage__ConnectionString: 'Host=postgres;Database=intake;Username=intake;Password=${INTAKE_DATABASE_PASSWORD:?Set INTAKE_DATABASE_PASSWORD}'
       Dependencies__BaseUrl: http://demo:19180
       Dependencies__TemplatesBaseUrl: http://demo:19180

@@ -379,13 +379,15 @@ public sealed class ApiTests
     [Theory]
     [InlineData("timeout", 503, "DEPENDENCY_UNAVAILABLE")]
     [InlineData("request", 422, "VALIDATION_ERROR")]
-    [InlineData("unexpected", 503, "STORAGE_UNAVAILABLE")]
+    [InlineData("storage", 503, "STORAGE_UNAVAILABLE")]
+    [InlineData("unexpected", 500, "INTERNAL_ERROR")]
     public async Task InfrastructureFailuresDoNotLeakPrivateDetails(string kind, int status, string code)
     {
         await using var app = new ApiFixture(); app.Backend.Failure = kind switch
         {
             "timeout" => new OperationCanceledException("private dependency details"),
             "request" => new BadHttpRequestException("private request details"),
+            "storage" => new TimeoutException("private storage details"),
             _ => new InvalidOperationException("private database details")
         };
         using var client = app.CreateClient(); using var response = await app.Send(client, HttpMethod.Get, "/intake-sessions/game");
