@@ -130,6 +130,9 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
   }
 
   function openCheck(id: string) {
+    // Conflicts can be opened from any tab, but the case columns are rendered
+    // only on the checks and retakes tabs.
+    setTab(tab => tab === 'Проверки' || tab === 'Пересъёмки' ? tab : 'Пересъёмки');
     setCheckId(id);
     setSelection(++selectionRef.current);
     setVersion(undefined);

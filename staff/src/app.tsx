@@ -127,7 +127,10 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
       choose(id);
       setDirty(false);
     }
-  }, [captureUnsafe, preferredGameId, availableGame, gamePreference]);
+    // Also remember an automatically chosen game (the only accessible one or a
+    // fallback after access was revoked), not just an explicit picker change.
+    if (id && id !== lastGame) rememberGame(id);
+  }, [captureUnsafe, preferredGameId, availableGame, gamePreference, lastGame]);
   const gameId = game?.id ?? '';
   const gameApi = useMemo(() => api.forGame(gameId), [api, gameId]);
   const gameJobs = useMemo(() => jobs.filter(job => job.gameId === gameId), [jobs, gameId]);

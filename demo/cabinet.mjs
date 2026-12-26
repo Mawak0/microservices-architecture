@@ -48,6 +48,11 @@ export function cabinet({ root, services, roles, directory, record, completion }
     if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host ?? '')) {
       res.writeHead(403); res.end(); return;
     }
+    if (path === '/auth/login' && req.method === 'GET') {
+      // The stand has no identity provider: return to the welcome screen where
+      // the demo panel selects one of the test accounts instead of a bare 404.
+      res.writeHead(302, { Location: '/' }); res.end(); return;
+    }
     if (path === '/demo/switch') {
       const token = 'demo-' + req.headers['x-demo-role'];
       if (req.method !== 'POST' || req.headers.origin !== 'http://' + host ||

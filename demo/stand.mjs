@@ -70,7 +70,7 @@ async function route(req,res){
  const url=new URL(req.url,base),p=url.pathname;
  // Keep the scripted API for CLI smoke tests. Browser requests from the cabinet
  // always go through the same authenticated gateway as the working installation.
- if(p==='/' || p.startsWith('/assets/') || p==='/auth/logout' || p==='/demo/switch' ||
+ if(p==='/' || p.startsWith('/assets/') || p==='/auth/login' || p==='/auth/logout' || p==='/demo/switch' ||
     p==='/api/session' || p==='/api/context' || (p.startsWith('/api/') && req.headers['x-staff-actor'] !== undefined))
    return staff(req,res,p);
  if (p === '/demo/outage' && req.method === 'POST') {
