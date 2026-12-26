@@ -60,6 +60,15 @@ public sealed class ApiTests
         var readable = JsonSerializer.SerializeToElement(app.Blank()).GetProperty("imageBase64").GetString()!;
         using var code = await Submit(path, body with { imageBase64 = readable }, "readable");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, code.StatusCode);
+        async Task<string?> Status(string actor)
+        {
+            using var response = await app.Send(client, HttpMethod.Post, "/receipts/status",
+                new { gameId = "game", qrToken = "registered" }, actor);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.False(response.Headers.Contains("Operation-Id"));
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString();
+        }
+        Assert.Equal("unregistered", await Status("observer"));
         using var accepted = await Submit(path, body, "manual");
         Assert.True(accepted.IsSuccessStatusCode, await accepted.Content.ReadAsStringAsync());
         using var replay = await Submit(path, body, "manual");
@@ -67,6 +76,7 @@ public sealed class ApiTests
             (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString());
         using var duplicate = await Submit("/receipts", app.Blank(), "normal");
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal("accepted", await Status("multi"));
     }
 
     [Fact]
@@ -344,6 +354,63 @@ public sealed class ApiTests
         using var client = app.CreateClient(); using var response = await app.Send(client, HttpMethod.Get, "/intake-sessions/game");
         var text = await response.Content.ReadAsStringAsync(); Assert.DoesNotContain("private", text);
         await Error(response, status, code);
+    }
+
+    [Fact]
+    public async Task JournalAndPreviewValidateTheGameAndRevalidateOnlyAfterAuthorization()
+    {
+        await using var app = new ApiFixture(workflows: true);
+        using var client = app.CreateClient();
+        using var opened = await Olympiad.Testing.DurableHttp.Settled(() =>
+            app.Send(client, HttpMethod.Put, "/intake-sessions/game", new { admissionVersion = 1 }));
+        Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+        using var preview = await app.Send(client, HttpMethod.Post, "/receipts/preview",
+            new { gameId = "game", qrToken = "registered" }, "observer", key: null);
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        Assert.False(preview.Headers.Contains("Operation-Id"));
+        Assert.Equal("blank", (await preview.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("blankId").GetString());
+        await Error(await app.Send(client, HttpMethod.Post, "/receipts/preview",
+            new { gameId = "other", qrToken = "registered" }, "observer"), 422, "INVALID_QR");
+        await Error(await app.Send(client, HttpMethod.Get, "/receipts?gameId=game&limit=101", token: "observer"),
+            422, "VALIDATION_ERROR");
+
+        const string path = "/receipts?gameId=game&teamId=team&taskId=task&blankId=blank&limit=1";
+        using var empty = await app.Send(client, HttpMethod.Get, path, token: "observer");
+        Assert.Empty((await empty.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray());
+
+        var body = app.Blank();
+        const string key = "journal-filter";
+        using var queued = await app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key);
+        Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
+        var operation = queued.Headers.GetValues("Operation-Id").Single();
+        using var accepted = await Olympiad.Testing.DurableHttp.Settled(() =>
+            app.Send(client, HttpMethod.Post, "/receipts", body, "observer", key));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Equal(operation, accepted.Headers.GetValues("Operation-Id").Single());
+        var id = (await accepted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+
+        using var updated = await Validate("observer", empty.Headers.ETag!.Tag);
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.True(updated.Headers.CacheControl!.Private && updated.Headers.CacheControl.NoCache);
+        var item = Assert.Single((await updated.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray());
+        Assert.Equal(id, item.GetProperty("id").GetString());
+        Assert.False(item.TryGetProperty("imageRef", out _));
+        using var unchanged = await Validate("observer", updated.Headers.ETag!.Tag);
+        Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
+        using var forbidden = await Validate("checker", updated.Headers.ETag.Tag);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using var otherGame = await app.Send(client, HttpMethod.Get, "/receipts?gameId=other", token: "observer");
+        Assert.Empty((await otherGame.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray());
+        await Error(await app.Send(client, HttpMethod.Post, "/receipts/preview",
+            new { gameId = "game", qrToken = "registered" }, "observer"), 409, "BLANK_ALREADY_ACCEPTED");
+
+        async Task<HttpResponseMessage> Validate(string token, string tag)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Authorization = new("Bearer", token);
+            request.Headers.IfNoneMatch.Add(new(tag));
+            return await client.SendAsync(request);
+        }
     }
 
     private static async Task Error(HttpResponseMessage response, int status, string code)

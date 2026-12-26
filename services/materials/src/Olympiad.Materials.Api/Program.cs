@@ -1,4 +1,5 @@
 using Olympiad.Monitoring;
+using Olympiad.Http;
 using Olympiad.Materials.Api;
 using Olympiad.Workflows.Infrastructure;
 using Olympiad.Workflows.Application;
@@ -10,10 +11,12 @@ builder.AddMonitoring("materials", builder.Configuration.GetValue("Workflows:Ena
 var app = builder.Build();
 app.UseRouting();
 app.UseMonitoring();
+app.UsePrivateResponses();
 app.UseMiddleware<ErrorMiddleware>();
 app.UseMiddleware<IdentityMiddleware>();
 if(app.Services.GetService<IProcessStore>() is not null) await app.UseWorkflowsAsync();
 MaterialEndpoints.Map(app);
+MaterialWorklistEndpoints.Map(app);
 app.MapGet("/monitoring", (HttpContext context, RuntimeMonitor monitor) =>
 {
     context.Actor().Require(Olympiad.Materials.Application.MaterialPermission.Issue);

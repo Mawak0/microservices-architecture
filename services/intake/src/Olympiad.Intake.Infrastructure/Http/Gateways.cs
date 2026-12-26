@@ -33,16 +33,16 @@ public sealed class HttpBlankRegistry(HttpClient client) : IBlankRegistry
     public async Task<BlankBinding> VerifyAsync(string qrToken, CancellationToken ct)
     {
         var blank = await http.PostAsync<BlankDocument>("blank-verifications", new { qrToken }, ct, IntakeError.InvalidQr, Guid.NewGuid().ToString());
-        return new(blank.Id, blank.GameId, blank.TeamId, blank.TaskId, blank.TaskNumber);
+        return new(blank.Id, blank.GameId, blank.TeamId, blank.TaskId, blank.TaskNumber, blank.Modifier);
     }
     public async Task<BlankBinding> ResolveAsync(string blankId, CancellationToken ct)
     {
         if (blankId is "." or ".." || blankId.Contains('/') || blankId.Contains('\\'))
             throw new IntakeException(IntakeError.ValidationError, "Invalid blank id.");
         var blank = await http.GetAsync<BlankDocument>("blanks/" + Uri.EscapeDataString(blankId), ct);
-        return new(blank.Id, blank.GameId, blank.TeamId, blank.TaskId, blank.TaskNumber);
+        return new(blank.Id, blank.GameId, blank.TeamId, blank.TaskId, blank.TaskNumber, blank.Modifier);
     }
-    private sealed record BlankDocument(string Id, string GameId, string TeamId, string TaskId, string TaskNumber);
+    private sealed record BlankDocument(string Id, string GameId, string TeamId, string TaskId, string TaskNumber, BlankModifier? Modifier);
 }
 
 public sealed class HttpIdentityProvider(HttpClient client) : IIdentityProvider

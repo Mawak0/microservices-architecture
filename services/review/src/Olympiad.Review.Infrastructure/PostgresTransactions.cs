@@ -9,14 +9,32 @@ public sealed class NpgsqlTransactions(PostgresDatabase database) : ITransaction
         database.Store.RunAsync((connection, transaction, token) =>
             Task.FromResult(Read<T>(new DatabaseScope(connection, transaction, token), identity)), ct);
     public Task<Outcome<T>> Run<T>(CommandIdentity? identity, Func<IReviewSession, Outcome<T>> action, CancellationToken ct) =>
-        database.Store.RunAsync((connection, transaction, token) =>
+        RunAsync(identity, session => Task.FromResult(action(session)), ct);
+    public Task<Outcome<T>> RunAsync<T>(CommandIdentity? identity, Func<IReviewSession, Task<Outcome<T>>> action, CancellationToken ct) =>
+        database.Store.RunAsync(async (connection, transaction, token) =>
         {
-            var scope = new DatabaseScope(connection, transaction, ct);
-            if (identity is not null && Read<T>(scope, identity) is { } replay) return Task.FromResult(replay);
-            var result = action(new ReviewSession(scope));
+            var scope = new DatabaseScope(connection, transaction, token);
+            if (identity is not null && Read<T>(scope, identity) is { } replay) return replay;
+            var result = await action(new ReviewSession(scope));
             if (identity is not null) Remember(scope, identity, result);
-            return Task.FromResult(result);
+            return result;
         }, ct);
+    public Task<Outcome<T>> RunAssignment<T>(CommandIdentity identity,
+        Func<IReviewSession, Task<Outcome<T>>> action, CancellationToken ct) =>
+        database.Store.RunLockedAsync(async (connection, transaction, token) =>
+        {
+            var scope = new DatabaseScope(connection, transaction, token);
+            // The capacity and idempotency keys span both queues and all games of one actor.
+            // Take the lock BEFORE reading either. A separate statement sees the last commit.
+            await using var actor = scope.Command("SELECT pg_advisory_xact_lock(7412, hashtext(@actor))",
+                ("@actor", identity.ActorId));
+            await actor.ExecuteNonQueryAsync(token);
+            if (Read<T>(scope, identity) is { } replay) return replay;
+            var result = await action(new ReviewSession(scope));
+            Remember(scope, identity, result);
+            return result;
+        }, ct);
+
     public Task<Outcome<T>> RunVerdict<T>(CommandIdentity identity, string id, IClock clock,
         Func<IReviewSession, AnswerCheck, DateTimeOffset, Outcome<T>> action, CancellationToken ct) =>
         database.Store.RunLockedAsync(async (connection, transaction, token) =>

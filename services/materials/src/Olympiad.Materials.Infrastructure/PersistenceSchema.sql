@@ -29,6 +29,10 @@ ALTER TABLE idempotency ADD COLUMN IF NOT EXISTS submitted_print_status TEXT;
 CREATE TABLE IF NOT EXISTS outbox (
 event_id TEXT PRIMARY KEY, message_json TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0, arrival_order BIGINT GENERATED ALWAYS AS IDENTITY);
 CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(delivered);
+CREATE INDEX IF NOT EXISTS kits_game_search ON kits(game_id,id);
+CREATE INDEX IF NOT EXISTS blanks_game_search ON blanks(game_id,number);
+CREATE INDEX IF NOT EXISTS blanks_team_task_search ON blanks(game_id,team_id,task_id);
+CREATE INDEX IF NOT EXISTS print_jobs_game_search ON print_jobs(game_id,created_order DESC,id);
 
 ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
 ALTER TABLE print_jobs ADD COLUMN IF NOT EXISTS storage_failures INTEGER NOT NULL DEFAULT 0;

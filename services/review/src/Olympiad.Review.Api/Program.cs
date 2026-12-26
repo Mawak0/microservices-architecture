@@ -1,4 +1,5 @@
 using Olympiad.Monitoring;
+using Olympiad.Http;
 using Olympiad.Review.Api;
 using Olympiad.Review.Application;
 using Olympiad.Review.Domain;
@@ -51,6 +52,7 @@ builder.Services.AddSingleton(new LeaseSettings(TimeSpan.FromSeconds(leaseSecond
 builder.Services.AddSingleton<AppealEligibility>();
 builder.Services.AddSingleton<CheckQueries>();
 builder.Services.AddSingleton<Rechecks>();
+builder.Services.AddSingleton<IReviewWorklistReader, ReviewWorklistReader>();
 builder.Services.AddSingleton<ReceiveReceipt>();
 builder.Services.AddSingleton<CheckAssignments>();
 builder.Services.AddSingleton<RecordVerdict>();
@@ -70,10 +72,11 @@ builder.AddMonitoring("review", builder.Configuration.GetValue("Workflows:Enable
 var app = builder.Build();
 app.UseRouting();
 app.UseMonitoring();
+app.UsePrivateResponses();
 app.UseMiddleware<RequestMiddleware>();
 if(app.Services.GetService<IProcessStore>() is not null) await app.UseWorkflowsAsync();
 app.MapGet("/health", () => Results.Json(new { service = "review", healthy = true }));
-CheckEndpoints.Map(app); AppealEndpoints.Map(app); CompletionEndpoints.Map(app);
+WorklistEndpoints.Map(app); CheckEndpoints.Map(app); AppealEndpoints.Map(app); CompletionEndpoints.Map(app);
 app.MapGet("/monitoring", (RuntimeMonitor monitor) => Results.Json(monitor.Report())).WithMetadata(new Roles("admin"));
 app.Run();
 

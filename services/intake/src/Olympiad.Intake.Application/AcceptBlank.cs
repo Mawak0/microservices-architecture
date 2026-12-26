@@ -3,7 +3,7 @@ using Olympiad.Intake.Domain;
 namespace Olympiad.Intake.Application;
 
 public sealed record ManualSelection(string GameId, string TeamId, string TaskId, string BlankId);
-public sealed record SubmitBlank(string QrToken, ReadOnlyMemory<byte> Image, string ImageMediaType, bool LegibilityConfirmed, ManualSelection? Manual = null)
+public sealed record SubmitBlank(string QrToken, ReadOnlyMemory<byte> Image, string ImageMediaType, bool LegibilityConfirmed, string? GameId = null, ManualSelection? Manual = null)
 {
     public void Validate(ImageLimits limits)
     {
@@ -66,6 +66,7 @@ public sealed class AcceptBlank(IIntakeUnitOfWork store, IBlankRegistry registry
             blank = await registry.VerifyAsync(scanned, ct);
         }
         blank.RequireValid();
+        PreviewBlank.RequireSameGame(command.GameId, blank);
         var admission = await games.GetAsync(blank.GameId, ct);
         (await teams.GetAsync(blank.TeamId, ct)).RequireEligible(blank);
         var now = await clock.NowAsync(ct);

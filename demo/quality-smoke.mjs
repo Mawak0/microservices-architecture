@@ -35,7 +35,8 @@ const receipt = await response.json();
 assert.ok(response.ok, JSON.stringify(receipt));
 assert.equal(receipt.blankId, blank.id);
 assert.equal((await (await upload()).json()).id, receipt.id);
-
+const status = await request('/api/intake/receipts/status', { gameId: game.id, qrToken: blank.qrToken }, 'observer');
+assert.equal(status.status, 'accepted');
 const duplicate = await postReceipt(base + '/api/intake/receipts', { qrToken: blank.qrToken, imageMediaType: 'image/png',
   imageBase64: (await QRCode.toDataURL(blank.qrToken)).split(',')[1], legibilityConfirmed: true });
 assert.equal(duplicate.status, 409);
