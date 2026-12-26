@@ -7,7 +7,7 @@ import { Subjects } from './lookup';
 
 interface Blank { id: string; number: number; taskNumber: string }
 interface Kit { id: string; blankIds: string[]; taskCardCount: number; taskCardsShared: boolean }
-interface PrintJob { id: string; status: string }
+interface PrintJob { id: string; teamId?: string; status: string }
 
 export function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -33,7 +33,7 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
   const sending = useRef(false);
   const printPath = filterUrl('/print-jobs', { gameId: game.id, teamId: team, offset: printOffset, limit: 30 });
   const blankPath = filterUrl('/blanks', { gameId: game.id, teamId: team, taskId: task, offset, limit: 25 });
-  const list = useScopedQuery(printPath, signal => api.read<Page<PrintJob>>('materials', printPath, signal), [api, jobs, online]);
+  const list = useScopedQuery(printPath, signal => api.read<Page<PrintJob>>('materials', printPath, signal), [api, jobs, online], 15_000);
   const blanks = useScopedQuery(blankPath, signal => api.read<Page<Blank>>('materials', blankPath, signal), [api, jobs, online]);
 
   async function enqueue(label: string, path: string, body: object) {
@@ -95,18 +95,36 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
       taskId: task, count, modifier: selectedModifier });
   }
 
-  return <div className="columns">
+  function printRow(job: PrintJob) {
+    return <li key={job.id}>
+        <details><summary>{game.teams.find(t => t.id === job.teamId)?.name ?? 'Задание печати'}</summary>{job.id}</details>
+        <span>{job.status === 'completed' ? 'PDF готов' : job.status === 'failed' ? 'Ошибка подготовки' : 'Готовится'}</span>
+        {job.status === 'completed' && <button className="quiet" disabled={working || !online} onClick={() => void safely(async () => {
+          const pdf = await api.artifact('materials', '/print-jobs/' + encodeURIComponent(job.id) + '/artifact');
+          download(pdf, 'olympiad-' + job.id + '.pdf');
+        })}>Скачать PDF</button>}
+      </li>;
+  }
+
+  const filters = {
+    game, team, task, disabled: working,
+    setTeam(value: string) { setTeam(value); setOffset(0); setPrintOffset(0); select([]); setNotice(''); },
+    setTask(value: string) { setTask(value); setOffset(0); select([]); setNotice(''); },
+  };
+  return <div className="columns printing">
     <section className="panel stack">
       <h1>Печатные материалы</h1>
       <div className="row">
-        <Subjects game={game} team={team} task={task} disabled={working}
-          setTeam={value => { setTeam(value); setOffset(0); setPrintOffset(0); select([]); setNotice(''); }}
-          setTask={value => { setTask(value); setOffset(0); select([]); setNotice(''); }}/>
+        <Subjects {...filters} only="team"/>
       </div>
-      {can(actor, 'admin') && <button className="quiet" disabled={working || !online || !team}
-        onClick={() => void safely(tournament)}>Скачать PDF команды за турнир</button>}
+        <button className="primary" disabled={working || !team || !online} onClick={() => void safely(entireKit)}>Весь комплект</button>
       {problem && <p role="alert">{problem}</p>}
       {notice && <p role="status">{notice}</p>}
+      <details className="more-print"><summary>Другие варианты печати и выпуск</summary>
+      <div className="stack">
+      {can(actor, 'admin') && <button className="quiet" disabled={working || !online || !team}
+        onClick={() => void safely(tournament)}>Скачать PDF команды за турнир</button>}
+      <Subjects {...filters} only="task"/>
       {blanks.error != null && <p role="status">Список бланков недоступен.</p>}
       {!blanks.data && !blanks.error && <p role="status">Загрузка бланков…</p>}
       <fieldset disabled={working || !blanks.data}>
@@ -123,7 +141,6 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
         {offset > 0 && <button className="quiet" onClick={() => setOffset(offset - 25)}>Предыдущие бланки</button>}
         {blanks.data?.nextOffset != null && <button className="quiet" onClick={() => setOffset(blanks.data!.nextOffset!)}>Следующие бланки</button>}
         <button disabled={working || !blanks.data || !selected.length && !taskCards || !team && !can(actor, 'admin')} onClick={() => void safely(() => prepare(selected))}>Подготовить PDF</button>
-        <button className="quiet" disabled={working || !team || !online} onClick={() => void safely(entireKit)}>Весь комплект</button>
         {can(actor, 'admin') && <button className="quiet" disabled={working || !online}
           onClick={() => void safely(warmUp)}>Подготовить PDF всех команд</button>}
         <p>Повторная печать того же комплекта использует готовый PDF. Скачать его можно в списке заданий.</p>
@@ -141,23 +158,23 @@ export function Printing({ game, actor, api, queue, jobs, online }: Workstation)
         </select></label>}
         <button disabled={working || !team || !task || count < 1 || count > 10000} onClick={() => void safely(issue)}>Выпустить дополнительные</button>
       </fieldset>}
+      </div></details>
     </section>
     <section className="panel">
       <h2>Задания печати</h2>
+      {online && !list.data && !list.error && <p role="status">Загрузка заданий…</p>}
       <button className="quiet" onClick={list.reload}>Обновить список</button>
       {list.error != null && <p role="status">Список печати недоступен.</p>}
-      {list.data?.items.length === 0 && list.error == null && <p>Заданий печати пока нет.</p>}
-      <ul className="records">{list.data?.items.map(job => <li key={job.id}>
-        <span>{job.id.slice(0, 8)} · {job.status === 'completed' ? 'PDF готов' : job.status === 'failed' ? 'Ошибка подготовки' : 'Готовится'}</span>
-        {job.status === 'completed' && <button className="quiet" disabled={working || !online} onClick={() => void safely(async () => {
-          const pdf = await api.artifact('materials', '/print-jobs/' + encodeURIComponent(job.id) + '/artifact');
-          download(pdf, 'olympiad-' + job.id + '.pdf');
-        })}>Скачать PDF</button>}
-      </li>)}</ul>
+      {online && list.data?.items.length === 0 && list.error == null && <p>Заданий печати пока нет.</p>}
+      {list.data?.items[0] && <ul className="records">{printRow(list.data.items[0])}</ul>}
+      <details>
+        <summary>История печати</summary>
+        <ul className="records">{list.data?.items.slice(1).map(printRow)}</ul>
       <div className="row">
         {printOffset > 0 && <button className="quiet" onClick={() => setPrintOffset(printOffset - 30)}>Предыдущие PDF</button>}
         {list.data?.nextOffset != null && <button className="quiet" onClick={() => setPrintOffset(list.data!.nextOffset!)}>Следующие PDF</button>}
       </div>
+      </details>
     </section>
   </div>;
 }

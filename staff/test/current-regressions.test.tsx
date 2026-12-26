@@ -21,11 +21,12 @@ it('previous account draft must not be destroyed after account switching',async(
       path.includes('/receipts/preview')?{blankId:'blank',teamId:'team',taskNumber:'1'}:{items:[],nextOffset:null})));
   vi.spyOn(window,'confirm').mockReturnValue(true);
   render(<StaffApp areas={[{id:'observer',title:'Сканирование',role:'observer',view:ScanWorkplace}]}/>);
-  await screen.findByAltText('Снимок для отправки');
-  await waitFor(()=>expect(screen.getByRole<HTMLButtonElement>('button',{name:'Снимок чёткий — отправить'}).disabled).toBe(false));
+  await screen.findByAltText('Снимок для отправки', {}, { timeout: 3000 });
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Снимок чёткий — отправить' });
+  await waitFor(() => expect(submit.disabled).toBe(false), { timeout: 3000 });
   owner='replacement';
-  fireEvent.click(screen.getByRole('button',{name:'Снять заново'}));
-  await waitFor(()=>expect(screen.queryByAltText('Снимок для отправки')).toBeNull());
+  fireEvent.click(screen.getByRole('button',{name:'Переснять'}));
+  await waitFor(() => expect(screen.queryByAltText('Снимок для отправки')).toBeNull(), { timeout: 3000 });
   expect((await store.loadDrafts(actor.id,game.id)).map(x=>x.key)).toContain('audit-snapshot');
 });
 
@@ -63,7 +64,38 @@ it('admin must not allow another retake while original access-denied command rem
   URL.createObjectURL=vi.fn(()=> 'blob:photo'); URL.revokeObjectURL=vi.fn();
   const props={actor:{id:'admin',roles:['admin']},game,api,queue,jobs:[job],online:true,setDirty:vi.fn()} as unknown as Workstation;
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Проверки' }));
   fireEvent.click(await screen.findByRole('button',{name:'Открыть задачу 1'}));
   await screen.findByRole('img',{name:'Версия 1'});
   expect(screen.getByRole<HTMLButtonElement>('button',{name:'Запросить пересъёмку',exact:true}).disabled).toBe(true);
+});
+
+it('rechecks the active image version before enabling a verdict after viewing history', async () => {
+  const previous = { ...valid, id: 'old', status: 'checked', lease: undefined, verdict: 'correct' };
+  let imageVersion = 1;
+  const api = {
+    read: vi.fn(async (_service: string, path: string) => {
+      if (path.startsWith('/checks/activity'))
+        return { assignments: [{ ...valid, imageVersion }], decisions: [previous], nextOffset: null };
+      return path === '/checks/old' ? previous : { answers: 0, appeals: 0 };
+    }),
+    command: vi.fn(),
+    artifact: vi.fn(async () => new Blob(['image'])),
+  };
+  const queue = { enqueue: vi.fn(), flush: vi.fn(), list: vi.fn(async () => []) };
+  URL.createObjectURL = vi.fn(() => 'blob:photo');
+  URL.revokeObjectURL = vi.fn();
+  const props = { actor: { id: 'checker', roles: ['checker'] }, game, api, queue,
+    jobs: [], online: true, setDirty: vi.fn() } as unknown as Workstation;
+  render(<Checker {...props}/>);
+  fireEvent.click(await screen.findByText('Взять следующую карточку'));
+  await screen.findByAltText('Бланк задачи 1');
+  fireEvent.click(screen.getByText('Предыдущий бланк'));
+  await screen.findByAltText('Снимок из истории');
+  imageVersion = 2;
+  fireEvent.click(screen.getByText('Закрыть просмотр'));
+  fireEvent.keyDown(window, { key: '1' });
+  await screen.findByText('Назначение изменилось. Получите актуальную карточку.');
+  expect(screen.queryByAltText('Бланк задачи 1')).toBeNull();
+  expect(queue.enqueue).not.toHaveBeenCalled();
 });

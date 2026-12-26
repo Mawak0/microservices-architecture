@@ -40,11 +40,11 @@ export function useQuery<T>(load: (signal: AbortSignal) => Promise<T>, dependenc
 class ScopedQueryError {
   constructor(readonly scope: string, readonly error: unknown) {}
 }
-export function useScopedQuery<T>(scope: string, load: (signal: AbortSignal) => Promise<T>, dependencies: DependencyList) {
+export function useScopedQuery<T>(scope: string, load: (signal: AbortSignal) => Promise<T>, dependencies: DependencyList, pollMilliseconds?: number) {
   const result = useQuery(async signal => {
     try { return { scope, value: await load(signal) }; }
     catch (error) { throw new ScopedQueryError(scope, error); }
-  }, [scope, ...dependencies]);
+  }, [scope, ...dependencies], pollMilliseconds);
   return {
     data: result.data?.scope === scope ? result.data.value : undefined,
     error: result.error instanceof ScopedQueryError && result.error.scope === scope ? result.error.error : undefined,

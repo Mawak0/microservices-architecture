@@ -135,7 +135,7 @@ export class OutboxStore implements JobStore, CaptureDrafts {
   }
 
   saveDraft(actorId: string, gameId: string, draft: CaptureDraft, expectedKey?: string, expectedVersion = 0): Promise<boolean> {
-    return this.write<boolean>(['drafts', 'operations'], (tx, done) => {
+    return this.write<boolean>(['drafts', 'operations'], (tx, done, fail) => {
       const drafts = tx.objectStore('drafts');
       const key = draftKey(actorId, gameId, draft.key);
       const current = drafts.get(key);
@@ -147,9 +147,11 @@ export class OutboxStore implements JobStore, CaptureDrafts {
         const operation = tx.objectStore('operations').get(draft.key);
         operation.onsuccess = () => {
           if (operation.result) return done(false);
-          drafts.put({ scope: draftScope(actorId, gameId),
-            draft: saved ? { ...draft, localVersion: expectedVersion + 1 } : draft }, key);
-          done(true);
+          try {
+            drafts.put({ scope: draftScope(actorId, gameId),
+              draft: saved ? { ...draft, localVersion: expectedVersion + 1 } : draft }, key);
+            done(true);
+          } catch (error) { fail(error); }
         };
       };
     });

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Workstation } from '../app';
 import { message } from '../messages';
 import { filterUrl, useScopedQuery } from '../query';
@@ -9,21 +9,21 @@ interface ReviewCase { id: string; receiptId: string; gameId: string; teamId: st
 interface AppealPermission { allowed: boolean; remaining: number; code?: string }
 interface Selection { receipt: Receipt; attempt: number }
 
-export function Subjects({ game, team, task, setTeam, setTask, disabled }: { game: Game; team: string; task: string;
+export function Subjects({ game, team, task, setTeam, setTask, disabled, only }: { only?: 'team' | 'task'; game: Game; team: string; task: string;
   setTeam(team: string): void; setTask(task: string): void; disabled?: boolean }) {
   return <>
-    <label>Команда<select value={team} disabled={disabled} onChange={e => setTeam(e.target.value)}>
+    {only !== 'task' && <label>Команда<select value={team} disabled={disabled} onChange={e => setTeam(e.target.value)}>
       <option value="">Все команды</option>
       {game.teams.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-    </select></label>
-    <label>Задача<select value={task} disabled={disabled} onChange={e => setTask(e.target.value)}>
+    </select></label>}
+    {only !== 'team' && <label>Задача<select value={task} disabled={disabled} onChange={e => setTask(e.target.value)}>
       <option value="">Все задачи</option>
       {game.tasks.map(item => <option key={item.id} value={item.id}>{item.number}</option>)}
-    </select></label>
+    </select></label>}
   </>;
 }
 
-export function Lookup({ game, api, queue, online, jobs }: Workstation) {
+export function Lookup({ game, api, queue, online, jobs, setDirty }: Workstation) {
   const [team, setTeam] = useState('');
   const [task, setTask] = useState('');
   const [blank, setBlank] = useState('');
@@ -34,8 +34,12 @@ export function Lookup({ game, api, queue, online, jobs }: Workstation) {
   const [problem, setProblem] = useState('');
   const [saving, setSaving] = useState(false);
   const sending = useRef(false);
+  useEffect(() => {
+    setDirty(!!reason.trim());
+    return () => setDirty(false);
+  }, [reason, setDirty]);
   const path = filterUrl('/receipts', { gameId: game.id, teamId: team, taskId: task, blankId: blank.trim(), offset, limit: 20 });
-  const list = useScopedQuery(path, signal => api.read<Page<Receipt>>('intake', path, signal), [api, online, jobs]);
+  const list = useScopedQuery(path, signal => api.read<Page<Receipt>>('intake', path, signal), [api, online, jobs], 15_000);
   const receipt = selected?.receipt;
   const checkPath = receipt ? filterUrl('/checks/search', { gameId: game.id, receiptId: receipt.id }) : '';
   const selectionScope = JSON.stringify([checkPath, selected?.attempt]);
@@ -86,7 +90,7 @@ export function Lookup({ game, api, queue, online, jobs }: Workstation) {
     finally { sending.current = false; setSaving(false); }
   }
 
-  return <section className="panel stack">
+  return <section className="journal"><div className="panel stack">
     <h2>Журнал приёма</h2>
     <div className="row">
       <Subjects game={game} team={team} task={task} disabled={saving}
@@ -99,9 +103,9 @@ export function Lookup({ game, api, queue, online, jobs }: Workstation) {
     {problem && <p role="alert">{problem}</p>}
     {list.error != null && <p role="status">Журнал не обновился. Проверьте связь.</p>}
     {!list.data && !list.error && <p role="status">Загрузка журнала…</p>}
-    {list.data?.items.length === 0 ? <p>Нет принятых бланков.</p> : <ul className="records">
+    {online && !list.error && list.data?.items.length === 0 ? <p>Нет принятых бланков.</p> : <ul className="records">
       {list.data?.items.map(item => <li key={item.id}>
-        <span>{teamName(item)} · задача {item.taskNumber} · бланк {item.blankId}</span>
+        <span>{teamName(item)} · задача {item.taskNumber}</span>
         <time dateTime={item.acceptedAt}>{new Date(item.acceptedAt).toLocaleTimeString('ru-RU')}</time>
         <button className="quiet" disabled={saving} onClick={() => findCase(item)}>Апелляция</button>
       </li>)}
@@ -112,9 +116,10 @@ export function Lookup({ game, api, queue, online, jobs }: Workstation) {
       {list.data?.nextOffset != null && <button className="quiet" disabled={saving}
         onClick={() => changeFilter(() => setOffset(list.data!.nextOffset!))}>Дальше</button>}
     </div>
-    {receipt && <div className="stack">
+    </div>
+    {receipt && <div className="panel stack appeal-form">
       <h3>Апелляция · {teamName(receipt)} · задача {receipt.taskNumber}</h3>
-      <p>Бланк {receipt.blankId}</p>
+      <details><summary>Данные бланка</summary>Бланк {receipt.blankId}</details>
       {check.error != null ? <p role="alert">{message(check.error)}</p>
         : check.data && !caseItem ? <p role="status">Бланк ещё передаётся в проверку.</p>
         : !caseItem && <p role="status">Поиск дела…</p>}

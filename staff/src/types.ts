@@ -18,6 +18,8 @@ export interface Game {
   name: string;
   teams: Team[];
   tasks: Task[];
+  submissionClosed?: boolean;
+  reviewComplete?: boolean;
   capabilities?: { appealsAllowed?: boolean; modifiersAllowed?: boolean };
 }
 

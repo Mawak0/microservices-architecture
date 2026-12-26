@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Workstation } from '../app';
 import { message } from '../messages';
 import { filterUrl, useScopedQuery } from '../query';
@@ -11,11 +11,15 @@ interface ScanStatus { blankId: string; teamId: string; taskNumber: string; stat
 const labels = { accepted: 'Бланк уже принят', processing: 'Идёт обработка',
   unregistered: 'Регистрация пока не найдена. Если снимок недавно отправлен, повторите проверку позже.' };
 
-export function Exceptions({ game, api, online, jobs, queue }: Workstation) {
+export function Exceptions({ game, api, online, jobs, queue, setDirty }: Workstation) {
   const [team, setTeam] = useState('');
   const [task, setTask] = useState('');
   const [blank, choose] = useState('');
   const [photo, attach] = useState('');
+  useEffect(() => {
+    setDirty(!!photo);
+    return () => setDirty(false);
+  }, [photo, setDirty]);
   const [confirmed, confirm] = useState(false);
   const [offset, page] = useState(0);
   const [busy, lock] = useState(false);

@@ -116,6 +116,13 @@ try {
   }
 
   const observer = await workspace('observer');
+  for (const path of ['/panel.js', '/demo/state', '/demo/switch', '/demo/outage']) {
+    const options = { headers: { Origin: origin.origin, 'X-Demo-Role': 'admin' } };
+    const response = ['/demo/switch', '/demo/outage'].includes(path)
+      ? await observer.request.post(new URL(path, origin).href, options)
+      : await observer.request.get(new URL(path, origin).href, options);
+    assert.equal(response.status(), 404);
+  }
   const inaccessible = await observer.request.get(new URL('/api/intake/receipts?gameId=outside', origin).href, {
     headers: { 'X-Staff-Actor': 'demo-observer', 'X-Staff-Game': 'outside', 'If-None-Match': '*' },
   });
@@ -176,6 +183,7 @@ try {
   assert.equal(originalDraft.scan.imageMediaType, 'image/jpeg');
   assert.ok(originalDraft.scan.imageBase64.length < filledSheet.length);
   console.log('Compressed sheet bytes', originalDraft.scan.sourceBytes, originalDraft.scan.sentBytes);
+  await capture.getByText('Настройки', { exact: true }).click();
   await capture.getByText('Оригиналы на устройстве', { exact: true }).click();
   const download = capture.waitForEvent('download');
   await capture.getByRole('button', { name: /Скачать оригинал/ }).first().click();
@@ -184,8 +192,11 @@ try {
   console.log('PASS Скачанный оригинал побайтно совпадает с файлом до сжатия');
   assert.equal(originalDraft.scan.qrToken, first.blank.qrToken);
   assert.equal(submissions.length, 0);
+  await capture.getByText('Настройки', { exact: true }).click();
+  await capture.locator('.navigation summary').click();
   await capture.getByRole('button', { name: 'Печать', exact: true }).click();
   await capture.getByRole('heading', { name: 'Печатные материалы', exact: true }).waitFor();
+  await capture.locator('.navigation summary').click();
   await capture.getByRole('button', { name: 'Приём бланков', exact: true }).click();
   await capture.getByRole('img', { name: 'Снимок для отправки' }).waitFor();
   await capture.reload();
@@ -227,24 +238,28 @@ try {
     await page.getByRole('img', { name: 'Снимок для отправки' }).waitFor();
     const saved = await localCaptures(page);
     assert.deepEqual(saved.map(item => [item.key, item.scan]).sort(), allDrafts.map(item => [item.key, item.scan]).sort());
+    await page.getByText('Настройки', { exact: true }).click();
     const drafts = page.getByLabel('Сохранённые снимки');
     await drafts.selectOption(originalDraft.key);
     assert.equal(await page.getByAltText('Снимок для отправки').getAttribute('src'), originalDraft.scan.url);
     await drafts.selectOption(additionalDraft.key);
     assert.equal(await page.getByAltText('Снимок для отправки').getAttribute('src'), additionalDraft.scan.url);
+    await page.getByText('Настройки', { exact: true }).click();
   }
 
   // Discard just the second photo so the existing delivery test continues to
   // exercise the first key (the second blank is submitted separately below).
   secondCapture.once('dialog', dialog => dialog.accept());
-  await secondCapture.getByText('Снять заново').click();
+  await secondCapture.getByText('Переснять').click();
   await waitFor('Discard removed the wrong photograph', async () => {
     const saved = await localCaptures(secondCapture);
     return saved.length === 1 && saved[0].key === originalDraft.key;
   });
   await secondCapture.close();
+  await capture.getByText('Настройки', { exact: true }).click();
   await capture.getByText('Обновить снимки').click();
   await capture.getByLabel('Сохранённые снимки').selectOption(originalDraft.key);
+  await capture.getByText('Настройки', { exact: true }).click();
   assert.equal(submissions.length, 0);
   console.log('PASS Оба разных неподтверждённых снимка восстановились после истечения сессии и повторного входа');
   const unconfirmedTab = await observer.newPage();

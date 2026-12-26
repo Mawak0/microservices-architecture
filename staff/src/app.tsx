@@ -1,4 +1,5 @@
-import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
+import { Icon, usePreference } from './workspace';
+import { createElement, type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, getDirectory, getSession, StaffApi } from './api';
 import { message } from './messages';
 import { OutboxStore } from './outbox-store';
@@ -52,7 +53,8 @@ export function StaffApp({ areas }: { areas: Area[] }) {
   useEffect(() => { void open(); }, []);
   if (session) return <Cabinet key={session.actor.id} session={session} areas={areas}/>;
   return <main className="welcome">
-    <h1>Кабинет олимпиады</h1>
+    <h1>Кабинет сотрудников</h1>
+    {createElement('workspace-tools')}
     {state === 'loading' && <p role="status">Загрузка кабинета…</p>}
     {state === 'login' && <a className="button" href="/auth/login">Войти</a>}
     {state === 'error' && <>
@@ -77,13 +79,31 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   const store = useMemo(() => new OutboxStore(), [actor.id]);
   const queue = useMemo(() => new OperationQueue(api, store), [api, store]);
   const gamePreference = 'staff-game:' + actor.id;
-  const [preferredGameId, choose] = useState(() => accessibleGame(session.directory,
-    sessionStorage.getItem(gamePreference) ?? '')?.id ?? '');
-  const [section, open] = useState('');
+  const [lastGame, rememberGame] = usePreference(actor.id, 'game');
+  const [mode, saveMode] = usePreference(actor.id, 'area');
+  const [focus, setFocus] = useState(false);
+  function toggleFocus() {
+    setFocus(!focus);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else if (!focus) void document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+  useEffect(() => {
+    function exited() { if (!document.fullscreenElement) setFocus(false); }
+    document.addEventListener('fullscreenchange', exited);
+    return () => document.removeEventListener('fullscreenchange', exited);
+  }, []);
+  const menu = useRef<HTMLDetailsElement>(null);
+  const [preferredGameId, choose] = useState(() => {
+    let preferred = lastGame;
+    try { preferred = sessionStorage.getItem(gamePreference) ?? lastGame; } catch { /* private browsing */ }
+    return accessibleGame(session.directory, preferred)?.id ?? '';
+  });
+  const [section, open] = useState(mode);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [dirty, setDirty] = useState(false);
   const [captureUnsafe, setCaptureUnsafe] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
+  const [unreachable, setUnreachable] = useState(false);
   const [failure, setFailure] = useState<string>();
 
   const visible = areas.filter(area => can(actor, area.role));
@@ -99,13 +119,18 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
   useEffect(() => {
     if (captureUnsafe) return;
     const id = availableGame?.id ?? '';
-    if (id) sessionStorage.setItem(gamePreference, id);
-    else sessionStorage.removeItem(gamePreference);
+    try {
+      if (id) sessionStorage.setItem(gamePreference, id);
+      else sessionStorage.removeItem(gamePreference);
+    } catch { /* Keep working with the current in-memory selection. */ }
     if (id !== preferredGameId) {
       choose(id);
       setDirty(false);
     }
-  }, [captureUnsafe, preferredGameId, availableGame, gamePreference]);
+    // Also remember an automatically chosen game (the only accessible one or a
+    // fallback after access was revoked), not just an explicit picker change.
+    if (id && id !== lastGame) rememberGame(id);
+  }, [captureUnsafe, preferredGameId, availableGame, gamePreference, lastGame]);
   const gameId = game?.id ?? '';
   const gameApi = useMemo(() => api.forGame(gameId), [api, gameId]);
   const gameJobs = useMemo(() => jobs.filter(job => job.gameId === gameId), [jobs, gameId]);
@@ -152,9 +177,11 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
       try {
         if (!await verifyIdentity() || closed) return;
         const refreshed = await getDirectory(actor.id);
+        if (!closed) setUnreachable(false);
         if (!closed && !api.sessionExpired) setDirectory(previous =>
           JSON.stringify(previous) === JSON.stringify(refreshed) ? previous : refreshed);
       } catch (error) {
+        if (!closed) setUnreachable(true);
         if (!closed && error instanceof ApiError) {
           if (error.status === 401 || error.code === 'SESSION_CHANGED') api.invalidateSession();
           else if (error.status === 403) setDirectory({ tournaments: [] });
@@ -194,7 +221,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
     const pending = jobs.some(job => job.gameId === gameId && pendingJob(job));
     if ((dirty || pending) && !window.confirm('Есть незавершённая работа. Сменить игру?')) return;
     setDirty(false);
-    sessionStorage.setItem(gamePreference, id);
+    rememberGame(id);
     choose(id);
   }
 
@@ -223,7 +250,7 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
 
   async function logout() {
     if (captureUnsafe) return;
-    if (dirty && !window.confirm('Есть неподтверждённые снимки. Выйти?')) return;
+    if ((dirty || jobs.some(pendingJob)) && !window.confirm('Есть незавершённая работа. Выйти?')) return;
     try {
       const result = await fetch('/auth/logout', { method: 'POST' });
       if (!result.ok) throw new Error();
@@ -233,10 +260,27 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
     }
   }
 
-  return <>
+  useEffect(() => {
+    function dismiss(event: Event) {
+      document.querySelectorAll<HTMLDetailsElement>('details.pop[open]').forEach(item => {
+        if (!item.contains(event.target as Node) || event instanceof KeyboardEvent && event.key === 'Escape') item.open = false;
+      });
+    }
+    function key(event: KeyboardEvent) {
+      if (event.key === 'Escape') { dismiss(event); if (!document.fullscreenElement) setFocus(false); }
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', key);
+    };
+  }, []);
+
+  return <div className={focus ? 'work focus' : 'work'}>
     <header className="topbar">
-      <a className="brand" href="/" onClick={e => { if (captureUnsafe) e.preventDefault(); }}>Кабинет олимпиады</a>
-      <label className="game-picker">Игра
+      <span className="brand">Кабинет сотрудников</span>
+      <label className="game-picker"><span className="sr">Игра</span>
         <select value={gameId} onChange={e => changeGame(e.target.value)} disabled={sessionExpired || captureUnsafe || games.length === 0}>
           <option value="" disabled>Выберите игру</option>
           {!sessionExpired && directory.tournaments.map(tournament => <optgroup key={tournament.id} label={tournament.name}>
@@ -244,40 +288,57 @@ function Cabinet({ session, areas }: { session: Session; areas: Area[] }) {
           </optgroup>)}
         </select>
       </label>
-      <span className="status" role="status">{online ? 'Онлайн' : 'Нет связи'}</span>
-      <button className="quiet" disabled={captureUnsafe} onClick={() => void logout()}>Выйти</button>
-    </header>
-    <div className="layout">
-      <nav aria-label="Рабочие места">
-        {visible.map(area => <button key={area.id} disabled={sessionExpired || captureUnsafe} onClick={() => { if (!sessionExpired && !captureUnsafe) open(area.id); }}
-          aria-current={active?.id === area.id ? 'page' : undefined}>{area.title}</button>)}
-      </nav>
-      <main className="content">
-        {failure && <p role="alert">{failure}</p>}
-        {revoked && captureUnsafe && <p role="alert">Доступ к игре изменился. Сначала завершите сохранение снимка на устройстве.</p>}
-        {sessionExpired && captureUnsafe && <p role="alert">Сеанс изменился. Сначала завершите сохранение снимка на устройстве.</p>}
-        {sessionExpired && !captureUnsafe ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
-          : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
-              game={game} games={games} api={gameApi} queue={queue} drafts={store} jobs={gameJobs}
-              online={online && !sessionExpired && !revoked} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe} verifyIdentity={verifyIdentity}/>
-            : active ? <section className="panel stack">
-                <h1>{active.title}</h1>
-                <p>{games.length > 0 ? 'Выберите игру в верхней панели.' : 'Нет доступных игр.'}</p>
-              </section>
-              : <h1>Нет доступных разделов</h1>}
-        {!sessionExpired && <details className="outbox">
-          <summary>Отправка · {jobs.filter(pendingJob).length}</summary>
+      {createElement('workspace-tools', { 'data-game': gameId, 'data-locked': String(captureUnsafe),
+        'data-pending': String(dirty || jobs.some(pendingJob)), 'data-actor': actor.id })}
+      <span className={online && !unreachable ? 'status online' : 'status offline'} role="status">{online && !unreachable ? 'Онлайн' : 'Нет связи'}</span>
+        {!sessionExpired && <details className="outbox pop">
+          <summary className={jobs.some(j => j.state === 'conflict') ? 'attention' : ''}>
+          <Icon name="cloud"/><span>Отправка · {jobs.filter(pendingJob).length}</span>
+          <b className="compact-count" aria-hidden="true">{jobs.filter(pendingJob).length}</b>
+          {jobs.some(j => j.state === 'conflict') && <b>!</b>}
+        </summary><div className="flyout">
+          <h2>Очередь отправки</h2>
           {jobs.length === 0 ? <p>Очередь пуста.</p> : <ul>
             {jobs.slice().reverse().map(job => <li key={job.key}>
-              <span>{job.label} · {labels[job.state]} {job.error && '· ' + message(job.error)}</span>
+              <span>{games.find(item => item.id === job.gameId)?.name} · {job.label} · {labels[job.state]} {job.error && '· ' + message(job.error)}</span>
               {canRetryPhoto(job) && !sessionExpired && games.some(game => game.id === job.gameId) &&
                 <button onClick={() => void retryPhoto(job)}>Повторить отправку</button>}
               {!pendingJob(job) && <button className="quiet"
                 onClick={() => void removeJob(job)}>Убрать</button>}
             </li>)}
           </ul>}
-        </details>}
-      </main>
-    </div>
-  </>;
+        </div></details>}
+      {active?.id === 'observer' && game && !focus && !sessionExpired &&
+        <button className="quiet journal-link" disabled={captureUnsafe} onClick={() => open('journal')}><Icon name="list"/>Журнал</button>}
+      {(focus || game && ['observer', 'checker'].includes(active?.id ?? '')) &&
+        <button className="icon quiet" aria-label={focus ? 'Выйти из полноэкранного режима' : 'Полноэкранный режим'}
+          onClick={toggleFocus}><Icon name={focus ? 'exit' : 'full'}/></button>}
+      <details className="pop navigation" ref={menu}>
+        <summary aria-label="Меню"><Icon name="menu"/></summary>
+        <nav className="flyout" aria-label="Рабочие места">
+          {visible.map(area => <button key={area.id} disabled={sessionExpired || captureUnsafe} onClick={() => {
+            if (menu.current) menu.current.open = false;
+            setFocus(false);
+            open(area.id);
+            saveMode(area.id);
+          }} aria-current={active?.id === area.id ? 'page' : undefined}>{area.title}</button>)}
+          <button disabled={captureUnsafe} onClick={() => void logout()}>Выйти</button>
+        </nav>
+      </details>
+    </header>
+    <main className={'content area-' + active?.id}>
+        {failure && <p role="alert">{failure}</p>}
+        {revoked && captureUnsafe && <p role="alert">Доступ к игре изменился. Сначала завершите сохранение снимка на устройстве.</p>}
+        {sessionExpired && captureUnsafe && <p role="alert">Сеанс изменился. Сначала завершите сохранение снимка на устройстве.</p>}
+        {sessionExpired && !captureUnsafe ? <p role="alert">Сеанс изменился. <a href="/">Открыть кабинет заново</a></p>
+          : game && active ? <active.view key={game.id + ':' + active.id} actor={actor}
+              game={game} games={games} api={gameApi} queue={queue} drafts={store} jobs={gameJobs}
+              online={online && !unreachable && !sessionExpired && !revoked} setDirty={setDirty} setCaptureUnsafe={setCaptureUnsafe} verifyIdentity={verifyIdentity}/>
+            : active ? <section className="panel stack">
+                <h1>{active.title}</h1>
+                <p>{games.length > 0 ? 'Выберите игру в верхней панели.' : 'Нет доступных игр.'}</p>
+              </section>
+              : <h1>Нет доступных разделов</h1>}
+    </main>
+  </div>;
 }
