@@ -16,7 +16,7 @@ public sealed class AppealAssignments(ITransactions transactions, IClock clock, 
     {
         var replay = await transactions.Replay<AppealView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        return await transactions.RunAsync(identity, async s =>
+        return await transactions.RunAssignment(identity, async s =>
         {
             var appeal = s.Appeal(id); if (appeal.Resolved) throw new DomainFailure("APPEAL_ALREADY_RESOLVED");
             var check = s.CheckForUpdate(appeal.CheckId);
@@ -30,7 +30,7 @@ public sealed class AppealAssignments(ITransactions transactions, IClock clock, 
     {
         var replay = await transactions.Replay<AppealView?>(identity, cancellationToken);
         if (replay is not null) return replay;
-        return await transactions.RunAsync<AppealView?>(identity, async s =>
+        return await transactions.RunAssignment<AppealView?>(identity, async s =>
         {
             var now = await clock.Now(cancellationToken);
             if (AssignmentCapacity.IsFull(s.Checks, identity.ActorId, now)) return new(null);
@@ -48,7 +48,7 @@ public sealed class AppealAssignments(ITransactions transactions, IClock clock, 
     {
         var replay = await transactions.Replay<AppealView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        return await transactions.RunAsync(identity, async s =>
+        return await transactions.RunAssignment(identity, async s =>
         {
             var appeal = s.Appeal(id); var check = s.CheckForUpdate(appeal.CheckId);
             if (appeal.Resolved) throw new DomainFailure("APPEAL_ALREADY_RESOLVED");
@@ -62,7 +62,7 @@ public sealed class AppealAssignments(ITransactions transactions, IClock clock, 
     {
         var replay = await transactions.Replay<AppealView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        return await transactions.RunAsync(identity, async s =>
+        return await transactions.RunAssignment(identity, async s =>
         {
             var appeal = s.Appeal(id); var check = s.CheckForUpdate(appeal.CheckId);
             if (appeal.Resolved) throw new DomainFailure("APPEAL_ALREADY_RESOLVED");

@@ -65,11 +65,16 @@ export class StaffApi {
   async command<T>(spec: Command): Promise<T> {
     const command = { ...spec, key: spec.key ?? crypto.randomUUID() };
     const deadline = AbortSignal.timeout(12_000);
-    while (!deadline.aborted) {
-      const response = await this.submit(command, deadline);
-      if (!pendingOperation(response)) return json<T>(response);
-      await response.body?.cancel();
-      await new Promise(resolve => setTimeout(resolve, 150));
+    try {
+      while (!deadline.aborted) {
+        const response = await this.submit(command, deadline);
+        if (!pendingOperation(response)) return await json<T>(response);
+        await response.body?.cancel();
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+    } catch (error) {
+      // This command owns its deadline. Do not convert a server refusal or a caller cancellation.
+      if (error instanceof ApiError || !deadline.aborted) throw error;
     }
     throw new ApiError(503, 'SERVICE_UNAVAILABLE');
   }

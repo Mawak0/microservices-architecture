@@ -64,6 +64,23 @@ export function app(config, identity, { send = fetch, read = readFile, root = 'd
     return { id: value.userId, roles: value.roles };
   }
 
+  // Share only overlapping reads of the same authenticated session. A write,
+  // a later poll or a different session always checks the directory again.
+  const reading = new WeakMap();
+  async function accessFor(session, method) {
+    async function verify() {
+      const access = await directory(session.token);
+      if (access.status === 401) throw new RequestError(401, 'UNAUTHENTICATED');
+      if (access.status === 403) throw new RequestError(403, 'GAME_ACCESS_DENIED');
+      if (!access.ok) throw new RequestError(503, 'DIRECTORY_UNAVAILABLE');
+      return access.json();
+    }
+    if (method !== 'GET') return verify();
+    if (!reading.has(session))
+      reading.set(session, verify().finally(() => reading.delete(session)));
+    return reading.get(session);
+  }
+
   function directory(token) {
     return send(config.directoryUrl, {
       headers: { Authorization: 'Bearer ' + token, 'Cache-Control': 'no-cache' },
@@ -136,11 +153,8 @@ export function app(config, identity, { send = fetch, read = readFile, root = 'd
         } else {
           const gameId = request.headers['x-staff-game'];
           if (!gameId) throw new RequestError(403, 'GAME_ACCESS_DENIED');
-          const access = await directory(session.token);
-          if (access.status === 401) throw new RequestError(401, 'UNAUTHENTICATED');
-          if (access.status === 403) throw new RequestError(403, 'GAME_ACCESS_DENIED');
-          if (!access.ok) throw new RequestError(503, 'DIRECTORY_UNAVAILABLE');
-          if (!directoryContains(await access.json(), gameId))
+          const directoryData = await accessFor(session, method);
+          if (!directoryContains(directoryData, gameId))
             throw new RequestError(403, 'GAME_ACCESS_DENIED');
           const allowed = await belongsToGame({ service, segment, rest, method, url, bytes, gameId }, async path => {
             const result = await send(new URL(path, serviceBase), {
