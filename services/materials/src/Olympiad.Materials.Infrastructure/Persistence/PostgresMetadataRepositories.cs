@@ -1,5 +1,6 @@
 using Npgsql;
 using Olympiad.Materials.Application;
+using Olympiad.Materials.Domain;
 using System.Text.Json;
 
 namespace Olympiad.Materials.Infrastructure.Persistence;
@@ -9,15 +10,17 @@ internal sealed class PostgresIdempotencyRepository(NpgsqlConnection connection,
 {
     public async Task<IdempotencyRecord?> FindAsync(string scope, string key, CancellationToken cancellationToken)
     {
-        await using var command = Command("SELECT fingerprint,resource_ids_json FROM idempotency WHERE scope=@scope AND key=@key", ("@scope", scope), ("@key", key));
+        await using var command = Command("SELECT fingerprint,resource_ids_json,submitted_print_status FROM idempotency WHERE scope=@scope AND key=@key", ("@scope", scope), ("@key", key));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
-        return new(scope, key, reader.GetString(0), JsonSerializer.Deserialize<string[]>(reader.GetString(1)) ?? throw new InvalidDataException("Missing replay references."));
+        return new(scope, key, reader.GetString(0), JsonSerializer.Deserialize<string[]>(reader.GetString(1)) ?? throw new InvalidDataException("Missing replay references."),
+            reader.IsDBNull(2) ? null : Enum.Parse<PrintStatus>(reader.GetString(2)));
     }
     public async Task AddAsync(IdempotencyRecord record, CancellationToken cancellationToken)
     {
-        await using var command = Command("INSERT INTO idempotency VALUES(@scope,@key,@fingerprint,@resources)", ("@scope", record.Scope), ("@key", record.Key),
-            ("@fingerprint", record.Fingerprint), ("@resources", JsonSerializer.Serialize(record.ResourceIds)));
+        await using var command = Command("INSERT INTO idempotency(scope,key,fingerprint,resource_ids_json,submitted_print_status) VALUES(@scope,@key,@fingerprint,@resources,@status)", ("@scope", record.Scope), ("@key", record.Key),
+            ("@fingerprint", record.Fingerprint), ("@resources", JsonSerializer.Serialize(record.ResourceIds)),
+            ("@status", record.SubmittedPrintStatus?.ToString()));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }
