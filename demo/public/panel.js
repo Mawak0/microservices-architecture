@@ -95,7 +95,7 @@ class DemoTools extends HTMLElement {
         list.append(item);
       }
     };
-    async function refresh(index) {
+    const refresh = async index => {
       tabs.forEach((tab, i) => {
         pages[i].hidden = i !== index;
         tab.setAttribute('aria-pressed', String(index === i));
