@@ -222,7 +222,8 @@ it.each([2, 3])('migrates an existing version-%s database without changing uncon
     request.onupgradeneeded = () => {
       const operations = request.result.createObjectStore('operations', { keyPath: 'key' });
       operations.createIndex('actor', 'actorId');
-      request.result.createObjectStore('drafts');
+      const drafts = request.result.createObjectStore('drafts');
+      if (version === 3) drafts.createIndex('scope', 'scope');
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);

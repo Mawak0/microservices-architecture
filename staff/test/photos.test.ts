@@ -46,6 +46,9 @@ it('trims originals atomically across tabs, scopes access and expires old files'
   expect((await originals('actor', 'g', undefined, 5)).map(x => x.id)).toEqual([4, 3, 2]);
   expect(await originals('other', 'g', undefined, 5)).toEqual([]);
   expect(await originals('actor', 'other', undefined, 5)).toEqual([]);
+  await originals('other', 'g', source, 6);
+  expect((await originals('actor', 'g', undefined, 7)).map(x => x.id)).toEqual([4, 3]);
+  expect((await originals('other', 'g', undefined, 7)).map(x => x.id)).toEqual([5]);
   expect(await originals('actor', 'g', undefined, 8 * 86400000)).toEqual([]);
 });
 

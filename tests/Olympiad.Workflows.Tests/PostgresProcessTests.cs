@@ -19,6 +19,36 @@ public sealed class PostgresProcessTests
     }
 
     [Fact]
+    public async Task LargeRequestLivesOnceUntilFinalCommitAcrossRestartAndRetry()
+    {
+        var (_, connection) = await Store();
+        var store = new PostgresProcesses(new PostgresStore(connection), separateLargeRequests: true);
+        var original = ProcessTests.New().Snapshot;
+        var bytes = new byte[128 * 1024];
+        Random.Shared.NextBytes(bytes);
+        var request = Process.Restore(original with { Invocation = original.Invocation! with { Arguments = bytes } });
+        var now = ProcessTests.Now;
+        var saved = await store.AcceptAsync(request, default);
+        await store.ClaimAsync(saved.Id, "first", now, TimeSpan.FromMinutes(1), default);
+        await store.FinishAsync(saved.Id, "first", new(new(503, "text/plain", []), true, "OFFLINE"),
+            now, TimeSpan.FromSeconds(1), TimeSpan.Zero, default);
+        await using var db = new NpgsqlConnection(connection);
+        await db.OpenAsync();
+        await using var query = new NpgsqlCommand(
+            "SELECT length(snapshot)<4096 AND saved_invocation IS NOT NULL FROM processes", db);
+        Assert.Equal(true, await query.ExecuteScalarAsync());
+        var restarted = new PostgresProcesses(new PostgresStore(connection));
+        Assert.Equal(bytes, (await restarted.AcceptAsync(request, default)).Invocation!.Arguments);
+        var later = now.AddSeconds(2);
+        var claimed = await restarted.ClaimAsync(saved.Id, "second", later, TimeSpan.FromMinutes(1), default);
+        Assert.Equal(bytes, claimed!.Invocation!.Arguments);
+        await restarted.FinishAsync(saved.Id, "second", new(ProcessTests.Result), later, TimeSpan.Zero, TimeSpan.Zero, default);
+        query.CommandText = "SELECT saved_invocation IS NULL AND snapshot::jsonb->>'invocation' IS NULL FROM processes";
+        Assert.Equal(true, await query.ExecuteScalarAsync());
+        Assert.Equal(ProcessStatus.Completed, (await store.AcceptAsync(request, default)).Status);
+    }
+
+    [Fact]
     public async Task DuplicateDeliveryHasOneIdentityAndChangedPayloadConflicts()
     {
         var (store, connection) = await Store();

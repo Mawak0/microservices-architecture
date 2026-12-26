@@ -235,7 +235,12 @@ it('checks claim and lease fences and treats a failed image fetch as unavailable
   expect(await withPhoto(fake, { ...work, check: { ...work.check, imageRef: 'https://other.example/secret' } })).not.toHaveProperty('photo');
   api.command.mockResolvedValueOnce(check(1));
   expect((await renewOrRelease(fake, work, 'renew')).check.id).toBe('check-1');
-  expect(await nextWork(fake, 'g', 'checks', 'check-1')).toBeUndefined();
+  api.command.mockResolvedValueOnce(check(1));
+  expect(await nextWork(fake, 'g', 'checks', 'token-1')).toBeUndefined();
+  api.command.mockResolvedValueOnce(check(1));
+  expect((await nextWork(fake, 'g', 'checks', 'old-token'))?.id).toBe('check-1');
+  api.command.mockResolvedValueOnce({ id: 'appeal', check: check(1) });
+  expect(await nextWork(fake, 'g', 'appeals', 'token-1')).toBeUndefined();
 });
 
 it('reports a rejected historical retake and refreshes the selected case before another request', async () => {

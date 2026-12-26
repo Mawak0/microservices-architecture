@@ -316,6 +316,21 @@ it('does not delete another tab’s replacement draft on a stale discard or subm
   expect(queue.enqueue).toHaveBeenCalledTimes(1);
 });
 
+it('keeps the same photo retryable when directory access is temporarily denied', async () => {
+  const { props, api, store } = context();
+  vi.mocked(readScan).mockResolvedValue(scan);
+  api.command.mockRejectedValueOnce(new ApiError(403, 'GAME_ACCESS_DENIED'));
+  render(<ScanWorkplace {...props}/>);
+  await choosePhoto();
+  await screen.findByText(/Проверка сервером пока недоступна/);
+  const draft = await stored(store);
+  expect(draft?.key).toBeTruthy();
+  expect(draft?.validationError).toBeUndefined();
+  fireEvent.click(screen.getByText('Повторить проверку'));
+  await screen.findByText(/Вектор · задача 3/);
+  expect(await stored(store)).toMatchObject({ key: draft!.key, scan });
+});
+
 it('blocks a stale retake and preserves that rejection when reopened offline, then revalidates on reconnect', async () => {
   const { props, api, store, queue } = context();
   vi.mocked(readScan).mockResolvedValue(scan);

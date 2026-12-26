@@ -27,13 +27,17 @@ internal sealed class SubmissionRepository(PostgresScope db) : ISubmissionReposi
         "DELETE FROM submissions WHERE receipt_id=@id AND worker_token=@worker", ct, ("@id", receiptId), ("@worker", workerToken));
     public async Task<PendingSubmission?> ClaimExpiredAsync(string workerToken, DateTimeOffset now, DateTimeOffset leaseUntil, CancellationToken ct)
     {
-        PendingSubmission? pending;
-        await using (var command = db.Command($"SELECT {Columns} FROM submissions WHERE lease_until<=@now ORDER BY lease_until LIMIT 1", ("@now", PostgresScope.Timestamp(now))))
-        await using (var reader = await command.ExecuteReaderAsync(ct)) pending = await reader.ReadAsync(ct) ? Read(reader) : null;
-        if (pending is null) return null;
-        await db.ExecuteAsync("UPDATE submissions SET worker_token=@worker,lease_until=@lease WHERE receipt_id=@id", ct,
-            ("@worker", workerToken), ("@lease", PostgresScope.Timestamp(leaseUntil)), ("@id", pending.ReceiptId));
-        return pending with { WorkerToken = workerToken, LeaseUntil = leaseUntil };
+        await using var command = db.Command($"""
+            UPDATE submissions SET worker_token=@worker, lease_until=@lease
+            WHERE receipt_id=(
+                SELECT receipt_id FROM submissions WHERE lease_until<=@now
+                ORDER BY lease_until,receipt_id LIMIT 1 FOR UPDATE SKIP LOCKED
+            )
+            RETURNING {Columns}
+            """, ("@now", PostgresScope.Timestamp(now)), ("@worker", workerToken),
+            ("@lease", PostgresScope.Timestamp(leaseUntil)));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? Read(reader) : null;
     }
     private static PendingSubmission Read(NpgsqlDataReader reader) => new(reader.GetString(0),
         new(reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5)),

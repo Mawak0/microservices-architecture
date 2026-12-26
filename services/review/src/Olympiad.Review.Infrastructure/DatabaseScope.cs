@@ -24,6 +24,16 @@ internal sealed class DatabaseScope(NpgsqlConnection connection, NpgsqlTransacti
         while (reader.Read()) valuesList.Add(JsonSerializer.Deserialize<T>(reader.GetString(0), Json)!);
         return valuesList;
     }
+    public async Task<IReadOnlyList<T>> ReadManyAsync<T>(string sql, params (string Name, object? Value)[] values)
+    {
+        await using var command = Command(sql, values);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var rows = new List<T>();
+        while (await reader.ReadAsync(cancellationToken))
+            rows.Add(JsonSerializer.Deserialize<T>(reader.GetString(0), Json)!);
+        return rows;
+    }
+
     public void Execute(string sql, params (string Name, object? Value)[] values)
     {
         using var command = Command(sql, values); command.ExecuteNonQuery();

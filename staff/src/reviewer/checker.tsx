@@ -6,10 +6,10 @@ import { message } from '../messages';
 import { filterUrl, useScopedQuery, useQuery } from '../query';
 import { Photo } from './photo';
 import { pending, retakeCheckId, retakeJobs, RetakeConflicts } from './retake-request';
-import { availableAssignments, completedActions, latestVerdict, nextWork, opposite, renewOrRelease, sameAssignment, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
+import { availableAssignments, completedActions, latestVerdict, acquireWork, opposite, renewOrRelease, sameAssignment, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
 
 interface Counts { answers: number; appeals: number }
-interface PendingTransition { key: string; completedWork: string; lane: Lane }
+interface PendingTransition { key: string; completedToken?: string; lane: Lane }
 
 export function Checker({ api, game, games, queue, online, jobs }: Workstation) {
   const [work, show] = useState<Work>();
@@ -72,17 +72,9 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   const latestJobs = useRef(jobs);
   latestJobs.current = jobs;
 
-  async function acquire(targetLane: Lane, exclude?: string, reserveOnly = false) {
-    // Read the recorded actions before asking the server for assignments. If
-    // an action completes during the request, its new stamp forces a recheck.
-    const saved = await queue.list?.() ?? latestJobs.current;
-    const current = await api.read<Activity>('review', filterUrl('/checks/activity', { gameId: game.id, limit: 1 }), AbortSignal.timeout(8_000));
-    const own = availableAssignments(current, saved, targetLane, serverNow()).find(item => item.id !== exclude);
-    const assigned = own ?? await nextWork(api, game.id, targetLane, exclude);
-    const item = assigned && !reserveOnly ? await withPhoto(api, assigned) : assigned;
-    const latest = await queue.list?.() ?? latestJobs.current;
-    return item && leaseValid(item) && !latest.some(job => pendingAssignment(job, item.check.lease?.token))
-      ? { ...item, observedActions: completedActions(item, saved, game.id) } : undefined;
+  function acquire(targetLane: Lane, excludedToken?: string, reserveOnly = false) {
+    return acquireWork(api, game.id, targetLane, async () => await queue.list?.() ?? latestJobs.current,
+      serverNow, excludedToken, reserveOnly);
   }
 
   async function returnAssignment(item: Work, assignedGameId: string) {
@@ -101,7 +93,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
 
   useEffect(() => {
     if (work?.lane === 'checks' && leaseValid(work) && !needsConfirmation && online && !paused && !next.current) {
-      next.current = acquire(work.lane, work.id, true).catch(() => undefined);
+      next.current = acquire(work.lane, work.check.lease?.token, true).catch(() => undefined);
     }
   }, [api, game.id, work, online, paused, needsConfirmation]);
 
@@ -264,7 +256,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
       void run(async () => {
         // A missing entry is not proof of success: another tab may have removed
         // a completed or rejected command. Recover live server assignments first.
-        const item = await acquire(transition!.lane, completed ? transition!.completedWork : undefined);
+        const item = await acquire(transition!.lane, completed ? transition!.completedToken : undefined);
         if (mounted.current) {
           show(item);
           setStatus(completed
@@ -304,7 +296,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
         if (prepared && leaseValid(prepared) && !(await queue.list?.() ?? latestJobs.current).some(job => pendingAssignment(job, prepared.check.lease?.token))) show(prepared);
         else {
           show(undefined);
-          continueAfter({ key: job.key, completedWork: work.id, lane: work.lane });
+          continueAfter({ key: job.key, completedToken: work.check.lease?.token, lane: work.lane });
         }
         setStatus('Действие сохранено в очереди отправки.');
         setReason('');
@@ -348,7 +340,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
     {status && <p role="status">{status}</p>}
     {!work ? <section className="panel"><button disabled={!online || busy || (!!transition && (!result || pending(result)))} onClick={() => void run(async () => {
       continueAfter(undefined);
-      await pick(transition?.completedWork);
+      await pick(transition?.completedToken);
     })}>Взять следующую карточку</button></section> :
       <div className="columns">
         <section className="panel"><Photo key={work.check.imageVersion} blob={work.photo} title={'Бланк задачи ' + work.check.taskNumber}/>

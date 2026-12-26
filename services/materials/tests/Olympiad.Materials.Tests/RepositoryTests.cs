@@ -25,6 +25,37 @@ internal sealed class RepositoryFixture : IAsyncDisposable
 }
 public sealed class RepositoryTests
 {
+    [Fact]
+    public async Task CachedPrintReplaysItsOwnResponseAfterRestartWithoutRequeueing()
+    {
+        await using var fixture = new RepositoryFixture();
+        var db = await fixture.CreateAsync(true);
+        var source = new StubDependencies();
+        CreatePrintJob Handler(IMaterialsTransactions store) => new(source, source, source, source, store);
+        var request = new CreatePrintJobCommand("game", "team", [], ["task-1"]);
+        var first = await Handler(db).ExecuteAsync(Sample.Admin("first"), request, default);
+        var now = DateTimeOffset.UtcNow;
+        await db.ExecuteAsync(async (s, ct) =>
+        {
+            var pending = (await s.PrintJobs.FindAsync(first.Id, ct))!;
+            Assert.True(pending.TryStart("token", now, TimeSpan.FromMinutes(1)));
+            await s.PrintJobs.SaveAsync(pending, ct);
+            pending.Complete("token", now, "/artifact");
+            await s.PrintJobs.StoreArtifactAsync(pending.Id, new("object", "application/pdf", 3, "hash"), ct);
+            await s.PrintJobs.SaveAsync(pending, ct);
+            return true;
+        }, default);
+        var cached = await Handler(db).ExecuteAsync(Sample.Admin("cached"), request, default);
+        Assert.Equal(first.Id, cached.Id);
+        Assert.Equal(PrintStatus.Completed, cached.Status);
+        var reopened = await fixture.CreateAsync(true);
+        source.Unavailable = true;
+        var replay = await Handler(reopened).ExecuteAsync(Sample.Admin("cached"), request, default);
+        Assert.Equal(cached.Status, replay.Status);
+        Assert.Equal(cached.ArtifactUrl, replay.ArtifactUrl);
+        Assert.Equal(first.Status, (await Handler(reopened).ExecuteAsync(Sample.Admin("first"), request, default)).Status);
+        Assert.Null(await reopened.ExecuteAsync((s, ct) => s.PrintJobs.FindNextPendingAsync(now.AddHours(1), ct), default));
+    }
     [Theory] [InlineData(false)] [InlineData(true)]
     public async Task RepositoryContractRoundTripsIdentityAndTransactionalMetadata(bool postgres)
     {

@@ -3,10 +3,23 @@ using Olympiad.Materials.Domain;
 namespace Olympiad.Materials.Application;
 
 public sealed record CreatePrintJobCommand(string GameId, string? TeamId, IReadOnlyList<string> BlankIds, IReadOnlyList<string> TaskIds, string? KitId = null);
+// A POST replay represents the original submission, not the current worker lease.
+public sealed record PrintJobView(string Id, string GameId, string? TeamId, PrintSnapshot Snapshot,
+    PrintStatus Status, string? ArtifactUrl, PrintFailure? Error, IReadOnlyList<ManifestEntry> Manifest)
+{
+    public static PrintJobView From(PrintJob job, PrintStatus? submitted = null)
+    {
+        var status = submitted ?? job.Status;
+        return new(job.Id, job.GameId, job.TeamId, job.Snapshot, status,
+            status == PrintStatus.Completed ? job.ArtifactUrl : null,
+            status == PrintStatus.Failed ? job.Error : null, job.Manifest);
+    }
+}
+
 public sealed class CreatePrintJob(IGameMaterialsGateway games, ITeamAdmissionGateway teams,
     ITaskStatementGateway tasks, ITemplateRepository templates, IMaterialsTransactions transactions)
 {
-    public async Task<PrintJob> ExecuteAsync(CommandContext context, CreatePrintJobCommand command, CancellationToken cancellationToken)
+    public async Task<PrintJobView> ExecuteAsync(CommandContext context, CreatePrintJobCommand command, CancellationToken cancellationToken)
     {
         context.Actor.Require(MaterialPermission.Print);
         if (command.KitId is null && command.BlankIds.Count + command.TaskIds.Count == 0 || command.BlankIds.Distinct().Count() != command.BlankIds.Count ||
@@ -39,8 +52,8 @@ public sealed class CreatePrintJob(IGameMaterialsGateway games, ITeamAdmissionGa
                 job = new PrintJob(Guid.NewGuid().ToString(), command.GameId, command.TeamId, snapshot);
                 await session.PrintJobs.AddAsync(job, ct);
             }
-            await session.Idempotency.AddAsync(new(scope, context.IdempotencyKey, fingerprint, [job.Id]), ct);
-            return job;
+            await session.Idempotency.AddAsync(new(scope, context.IdempotencyKey, fingerprint, [job.Id], job.Status), ct);
+            return PrintJobView.From(job);
         }, cancellationToken);
     }
 
@@ -90,9 +103,10 @@ public sealed class CreatePrintJob(IGameMaterialsGateway games, ITeamAdmissionGa
         return new PrintSnapshot(template, game.TemplateParameters, blanks.Select(b => new PrintableBlank(b, teamNames[b.TeamId])), printableTasks);
     }
 
-    private static async Task<PrintJob> RestoreSubmissionAsync(IMaterialsSession session, IdempotencyRecord prior, CancellationToken cancellationToken)
+    private static async Task<PrintJobView> RestoreSubmissionAsync(IMaterialsSession session, IdempotencyRecord prior, CancellationToken cancellationToken)
     {
         var original = await session.PrintJobs.FindAsync(prior.ResourceIds.Single(), cancellationToken) ?? throw new InvalidOperationException("Missing replay print job.");
-        return new(original.Id, original.GameId, original.TeamId, original.Snapshot);
+        // Legacy keys only stored a resource ID and historically replayed Pending.
+        return PrintJobView.From(original, prior.SubmittedPrintStatus ?? PrintStatus.Pending);
     }
 }

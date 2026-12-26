@@ -19,6 +19,22 @@ public sealed class NpgsqlTransactions(PostgresDatabase database) : ITransaction
             if (identity is not null) Remember(scope, identity, result);
             return result;
         }, ct);
+    public Task<Outcome<T>> RunAssignment<T>(CommandIdentity identity,
+        Func<IReviewSession, Task<Outcome<T>>> action, CancellationToken ct) =>
+        database.Store.RunLockedAsync(async (connection, transaction, token) =>
+        {
+            var scope = new DatabaseScope(connection, transaction, token);
+            // The capacity and idempotency keys span both queues and all games of one actor.
+            // Take the lock BEFORE reading either. A separate statement sees the last commit.
+            await using var actor = scope.Command("SELECT pg_advisory_xact_lock(7412, hashtext(@actor))",
+                ("@actor", identity.ActorId));
+            await actor.ExecuteNonQueryAsync(token);
+            if (Read<T>(scope, identity) is { } replay) return replay;
+            var result = await action(new ReviewSession(scope));
+            Remember(scope, identity, result);
+            return result;
+        }, ct);
+
     public Task<Outcome<T>> RunVerdict<T>(CommandIdentity identity, string id, IClock clock,
         Func<IReviewSession, AnswerCheck, DateTimeOffset, Outcome<T>> action, CancellationToken ct) =>
         database.Store.RunLockedAsync(async (connection, transaction, token) =>

@@ -6,7 +6,7 @@ public sealed class CheckAssignments(ITransactions transactions, IClock clock, L
     {
         var replay = await transactions.Replay<CheckView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        return await transactions.RunAsync(identity, async s =>
+        return await transactions.RunAssignment(identity, async s =>
         {
             var c = s.CheckForUpdate(id);
             var now = await clock.Now(cancellationToken);
@@ -19,7 +19,7 @@ public sealed class CheckAssignments(ITransactions transactions, IClock clock, L
     {
         var replay = await transactions.Replay<CheckView?>(identity, cancellationToken);
         if (replay is not null) return replay;
-        return await transactions.RunAsync<CheckView?>(identity, async s =>
+        return await transactions.RunAssignment<CheckView?>(identity, async s =>
         {
             var now = await clock.Now(cancellationToken);
             if (AssignmentCapacity.IsFull(s.Checks, identity.ActorId, now)) return new(null);
@@ -34,7 +34,7 @@ public sealed class CheckAssignments(ITransactions transactions, IClock clock, L
     {
         var replay = await transactions.Replay<CheckView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        return await transactions.RunAsync(identity, async s =>
+        return await transactions.RunAssignment(identity, async s =>
         {
             var c = s.CheckForUpdate(id);
             var now = await clock.Now(cancellationToken);
@@ -47,7 +47,7 @@ public sealed class CheckAssignments(ITransactions transactions, IClock clock, L
     {
         var replay = await transactions.Replay<CheckView>(identity, cancellationToken);
         if (replay is not null) return replay;
-        return await transactions.RunAsync(identity, async s =>
+        return await transactions.RunAssignment(identity, async s =>
         {
             var c = s.CheckForUpdate(id);
             var now = await clock.Now(cancellationToken);

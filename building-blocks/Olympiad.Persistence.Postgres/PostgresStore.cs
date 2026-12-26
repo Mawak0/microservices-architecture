@@ -66,9 +66,8 @@ public sealed class PostgresStore
                 await transaction.CommitAsync(ct);
                 return result;
             }
-            catch (PostgresException ex) when (Retryable(ex, attempt) ||
-                (isolation == IsolationLevel.ReadCommitted && attempt < 7 && ex.SqlState == PostgresErrorCodes.LockNotAvailable))
-            { await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(5, 20) * (attempt + 1)), ct); }
+            catch (PostgresException ex) when (Retryable(ex, attempt, isolation))
+            { await Task.Delay(RetryDelay(attempt), ct); }
         }
     }
     public T Run<T>(Func<NpgsqlConnection, NpgsqlTransaction, T> action, CancellationToken ct)
@@ -84,10 +83,14 @@ public sealed class PostgresStore
                 var result = action(connection, transaction);
                 ct.ThrowIfCancellationRequested(); transaction.Commit(); return result;
             }
-            catch (PostgresException ex) when (Retryable(ex, attempt))
-            { ct.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(Random.Shared.Next(5, 20) * (attempt + 1))); }
+            catch (PostgresException ex) when (Retryable(ex, attempt, IsolationLevel.Serializable))
+            { ct.WaitHandle.WaitOne(RetryDelay(attempt)); }
         }
     }
-    private static bool Retryable(PostgresException ex, int attempt) => attempt < 7 &&
-        ex.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected;
+    private static TimeSpan RetryDelay(int attempt) =>
+        TimeSpan.FromMilliseconds(Random.Shared.Next(5, 20) * (attempt + 1));
+
+    private static bool Retryable(PostgresException ex, int attempt, IsolationLevel isolation) =>
+        attempt < 7 && (ex.SqlState is PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected
+            || (isolation == IsolationLevel.ReadCommitted && ex.SqlState == PostgresErrorCodes.LockNotAvailable));
 }

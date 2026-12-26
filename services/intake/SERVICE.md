@@ -71,7 +71,7 @@ taskId — неизменяемая задача: новый эталон пол
 
 Ошибки: UNAUTHENTICATED, FORBIDDEN, INVALID_QR, LEGIBILITY_NOT_CONFIRMED,
 INVALID_IMAGE, QR_UNREADABLE, QR_MISMATCH, VALIDATION_ERROR, BLANK_ALREADY_ACCEPTED, INTAKE_CLOSED,
-TEAM_NOT_ADMITTED, STORAGE_UNAVAILABLE, IDEMPOTENCY_KEY_REUSED,
+TEAM_NOT_ADMITTED, STORAGE_UNAVAILABLE, INTERNAL_ERROR, IDEMPOTENCY_KEY_REUSED,
 ADMISSION_VERSION_MISMATCH, DEADLINE_NOT_REACHED, LATE_ADMISSION_ACTIVE.
 
 Реализация: C# 12 / .NET 8, четыре слоя Clean Architecture, PostgreSQL WAL,
@@ -113,3 +113,10 @@ joined (ожидание уже начатой загрузки), storageReads, 
 GET /receipts/{id}/image выбирает последнюю зафиксированную версию. После пересъёмки
 прежний ключ доступен только при явном запросе соответствующей версии через
 GET /receipts/{id}/image/versions/{version} и вытесняется по TTL или при нехватке места.
+
+### Восстановление заявок и ошибки
+
+Воркер одним запросом выбирает просроченную заявку, пропускает занятые
+строки и обновляет аренду. Повторная проверка токена остаётся обязательной.
+Временная ошибка хранилища возвращает 503 STORAGE_UNAVAILABLE, неожиданная
+ошибка обработчика возвращает 500 INTERNAL_ERROR без подробностей исключения.

@@ -22,7 +22,7 @@ public static class WorkflowSetup
         if(options.Lease<=TimeSpan.Zero||options.CheckpointTimeout<=TimeSpan.Zero||options.RetryBase<=TimeSpan.Zero||options.RetryMaximum<options.RetryBase)
             throw new ArgumentException("Configure positive workflow durations and a bounded retry interval.");
         services.AddSingleton(options); services.AddSingleton(TimeProvider.System);
-        services.AddSingleton(new PostgresProcesses(new PostgresStore(connectionString)));
+        services.AddSingleton(new PostgresProcesses(new PostgresStore(connectionString), options.SeparateLargeRequests));
         services.AddSingleton<IProcessStore>(p=>p.GetRequiredService<PostgresProcesses>());
         services.AddSingleton<IProcessClock,ProcessClock>(); services.AddSingleton<IRetrySchedule,ExponentialRetry>();
         services.AddSingleton<ICommandExecutor,EndpointExecutor>(); services.AddSingleton<ICommandCompensator,DelegateCompensator>();

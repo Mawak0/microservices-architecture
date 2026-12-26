@@ -20,6 +20,7 @@ internal static class WorkflowConfiguration
                 ? await store.ExecuteAsync(async (session, ct) =>
                     (await session.Receipts.FindAsync(receiptId, ct))?.Blank.GameId, context.RequestAborted)
                 : OperationGame.FromRequest(context, body),
+            SeparateLargeRequests = builder.Configuration.GetValue("Workflows:SeparateLargeRequests", false),
             Parallelism = builder.Configuration.GetValue("Workflows:Parallelism", 4),
             RunInBackground = path => path is "/receipts" or "/receipts/manual",
             ValidateBeforeAccept = (context, body) =>
@@ -55,7 +56,8 @@ internal static class WorkflowConfiguration
         {
             JsonException or BadHttpRequestException=>new(422,"VALIDATION_ERROR","Invalid JSON request."),
             OperationCanceledException=>new(503,"DEPENDENCY_UNAVAILABLE","The current attempt timed out."),
-            _=>new(503,"STORAGE_UNAVAILABLE","The saved request will be retried.")
+            _ when Errors.StorageUnavailable(exception)=>new(503,"STORAGE_UNAVAILABLE","The saved request will be retried."),
+            _=>new(500,"INTERNAL_ERROR","The saved request will be retried.")
         };
     }
 }

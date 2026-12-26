@@ -20,6 +20,8 @@ function withSaved(saved: CaptureDraft[], draft: CaptureDraft): CaptureDraft[] {
 }
 
 function permanentRejection(error: unknown): string | undefined {
+  if (error instanceof ApiError && (error.code === 'SESSION_CHANGED' ||
+      (error.status === 403 && error.code === 'GAME_ACCESS_DENIED'))) return undefined;
   if (error instanceof ApiError && error.status >= 400 && error.status < 500 &&
       ![401, 408, 429].includes(error.status)) return error.code;
   return undefined;

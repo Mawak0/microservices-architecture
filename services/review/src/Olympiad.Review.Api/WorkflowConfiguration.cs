@@ -24,6 +24,8 @@ internal static class WorkflowConfiguration
                 DomainFailure failure=>new(failure.Kind switch {FailureKind.Validation=>422,FailureKind.Missing=>404,FailureKind.Dependency=>503,_=>409},failure.Code,failure.Code),
                 JsonException or BadHttpRequestException=>new(422,"VALIDATION_ERROR","Invalid JSON request."),
                 OperationCanceledException=>new(503,"DEPENDENCY_UNAVAILABLE","The current attempt timed out."),
+                Npgsql.PostgresException error when error.SqlState is "40001" or "40P01" or "55P03"
+                    =>new(503,"DEPENDENCY_UNAVAILABLE","The transaction will be retried."),
                 _=>new(500,"INTERNAL_ERROR","The saved request will be retried.")
             },
             Lease=TimeSpan.FromSeconds(builder.Configuration.GetValue("Workflows:LeaseSeconds",60)),

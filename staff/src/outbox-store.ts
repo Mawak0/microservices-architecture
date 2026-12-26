@@ -43,7 +43,7 @@ export class OutboxStore implements JobStore, CaptureDrafts {
         }
         const drafts = open.result.objectStoreNames.contains('drafts')
           ? open.transaction!.objectStore('drafts') : open.result.createObjectStore('drafts');
-        drafts.createIndex('scope', 'scope');
+        if (!drafts.indexNames.contains('scope')) drafts.createIndex('scope', 'scope');
         // The v2/v3 store used one JSON key per actor and game. Migrate in the
         // upgrade transaction so a failed migration cannot delete a draft.
         const entries = drafts.openCursor();

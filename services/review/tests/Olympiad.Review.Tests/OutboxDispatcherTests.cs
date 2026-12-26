@@ -147,10 +147,46 @@ public sealed class OutboxDispatcherTests
             time.Advance(TimeSpan.FromMilliseconds(1));
         }
         Assert.Equal(8, failure.EventIds.Count);
+        using var connection = database.Open();
+        using var attention = new NpgsqlCommand("""
+            SELECT event_id FROM outbox WHERE published=0 AND attempts>=8 AND last_failure IS NOT NULL
+            """, connection);
+        Assert.Equal("stable-id", attention.ExecuteScalar());
         Assert.All(failure.EventIds, id => Assert.Equal("stable-id", id));
         var online = new RecordingPublisher();
         Assert.Equal(1, await new OutboxDispatcher(Database(), online, time).Drain(default));
         Assert.Equal(new[] { "stable-id" }, online.EventIds);
+        Assert.Null(attention.ExecuteScalar());
+    }
+
+    [Fact]
+    public async Task DeferredBacklogDoesNotScanTwentyThousandPayloadsOrPassBarrier()
+    {
+        var db = Database();
+        await using var c = db.Open();
+        await using var seed = new NpgsqlCommand("""
+            INSERT INTO outbox(event_id,message,game_id,case_id,available_at)
+            SELECT i::text,repeat('x',500),'busy',i::text,@later FROM generate_series(1,20000) i;
+            INSERT INTO outbox(event_id,message,game_id,case_id) VALUES('barrier','{}','busy',NULL);
+            INSERT INTO outbox(event_id,message,game_id,case_id)
+            SELECT 'ok'||i::text,'{}','independent',i::text FROM generate_series(1,100) i;
+            ANALYZE outbox;
+            """, c);
+        seed.Parameters.AddWithValue("later", Now.AddHours(1));
+        await seed.ExecuteNonQueryAsync();
+        var worker = Guid.NewGuid();
+        await using var explain = new NpgsqlCommand(
+            "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) " + OutboxDispatcher.ClaimSql, c);
+        explain.Parameters.AddWithValue("now", Now);
+        explain.Parameters.AddWithValue("lease", Now.AddSeconds(30));
+        explain.Parameters.AddWithValue("worker", worker);
+        using var plan = JsonDocument.Parse(Assert.IsType<string>(await explain.ExecuteScalarAsync()));
+        var root = plan.RootElement[0].GetProperty("Plan");
+        var blocks = root.GetProperty("Shared Hit Blocks").GetInt64() + root.GetProperty("Shared Read Blocks").GetInt64();
+        Assert.True(blocks < 500, $"Unexpected outbox scan: {blocks} blocks. {root}");
+        await using var verify = new NpgsqlCommand("SELECT event_id FROM outbox WHERE worker_token=@worker", c);
+        verify.Parameters.AddWithValue("worker", worker);
+        Assert.Equal("ok1", await verify.ExecuteScalarAsync());
     }
 
     [Fact]

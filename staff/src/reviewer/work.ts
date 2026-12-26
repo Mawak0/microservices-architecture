@@ -1,3 +1,4 @@
+import { filterUrl } from '../query';
 import type { StaffClient } from '../ports';
 import { ApiError } from '../api';
 import { pendingAssignment, type Job } from '../queue';
@@ -36,13 +37,28 @@ export async function withPhoto(api: StaffClient, work: Work, signal?: AbortSign
   return work;
 }
 
-export async function nextWork(api: StaffClient, gameId: string, lane: Lane, exclude?: string): Promise<Work | undefined> {
+// A recheck can reuse the case ID. Exclude only the exact previous lease.
+export async function acquireWork(api: StaffClient, gameId: string, lane: Lane,
+    jobs: () => Promise<Job[]>, now: () => number, excludedToken?: string, reserveOnly = false) {
+  const before = await jobs();
+  const current = await api.read<Activity>('review', filterUrl('/checks/activity', { gameId, limit: 1 }),
+    AbortSignal.timeout(8_000));
+  const own = availableAssignments(current, before, lane, now())
+    .find(item => item.check.lease?.token !== excludedToken);
+  const assigned = own ?? await nextWork(api, gameId, lane, excludedToken);
+  const item = assigned && !reserveOnly ? await withPhoto(api, assigned) : assigned;
+  const latest = await jobs();
+  return item && validLease(item, now()) && !latest.some(job => pendingAssignment(job, item.check.lease?.token))
+    ? { ...item, observedActions: completedActions(item, before, gameId) } : undefined;
+}
+
+export async function nextWork(api: StaffClient, gameId: string, lane: Lane, excludedToken?: string): Promise<Work | undefined> {
   if (lane === 'checks') {
     const check = await api.command<Check | undefined>({ service: 'review', path: '/checks/next', body: { gameId } });
-    if (check?.id && check.lease && check.id !== exclude) return { id: check.id, lane, check };
+    if (check?.id && check.lease && check.lease.token !== excludedToken) return { id: check.id, lane, check };
   } else {
     const appeal = await api.command<Appeal | undefined>({ service: 'review', path: '/appeals/next', body: { gameId } });
-    if (appeal?.id && appeal.check.lease) return { ...appeal, lane };
+    if (appeal?.id && appeal.check.lease && appeal.check.lease.token !== excludedToken) return { ...appeal, lane };
   }
 }
 
