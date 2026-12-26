@@ -9,6 +9,9 @@ function calls(service, fixture) {
     fixture: (method, path, body) => request(fixture, method, path, { body, role: null })
   };
 }
+// PublishOutbox.Lease is 30 seconds of wall-clock time: an event claimed just
+// before the process stops cannot be claimed again until the lease expires.
+const deliveryLeaseMs = 30_000;
 export async function beforeRestart(service, fixture) {
   const call = calls(service, fixture);
   const scenario = expectStatus(await call.fixture('POST', '/__test/scenarios', {}), 201);
@@ -34,8 +37,10 @@ export async function afterRestart(service, fixture, probe) {
   assert.deepEqual(expectStatus(await call.api('GET', `/kits/${probe.kit.id}`), 200), probe.kit);
   expectError(await call.api('POST', '/blanks', { body: { ...probe.body, count: 2 }, idempotencyKey: probe.key }), 409, 'IDEMPOTENCY_KEY_REUSED');
   await call.fixture('PUT', '/__test/event-sink', { available: true });
+  // The delivery window must outlast the lease, not race it.
   const events = await eventually(async () => expectStatus(await call.fixture('GET', `/__test/events?gameId=${probe.scenario.game.id}`), 200),
-    items => items.some(e => e.type === 'BlanksIssued') && items.some(e => e.type === 'KitPrepared'));
+    items => items.some(e => e.type === 'BlanksIssued') && items.some(e => e.type === 'KitPrepared'),
+    undefined, deliveryLeaseMs + 15_000);
   assert.equal(events.filter(e => e.type === 'BlanksIssued').length, 1);
   assert.deepEqual(events.find(e => e.type === 'BlanksIssued').data.blankIds, [blank.id]);
   console.log('Real process restart retained issued identities, signing key, replay, kit and undelivered outbox.');

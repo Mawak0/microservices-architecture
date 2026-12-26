@@ -17,6 +17,7 @@ interface Quota { remaining: number; limit: number }
 interface Counts { answers: number; appeals: number }
 
 export function Administration({ game, api, online, queue, jobs }: Workstation) {
+  const [tab, setTab] = useState('Обзор');
   const [team, setTeam] = useState('');
   const [task, setTask] = useState('');
   const [checkId, setCheckId] = useState('');
@@ -129,6 +130,9 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
   }
 
   function openCheck(id: string) {
+    // Conflicts can be opened from any tab, but the case columns are rendered
+    // only on the checks and retakes tabs.
+    setTab(tab => tab === 'Проверки' || tab === 'Пересъёмки' ? tab : 'Пересъёмки');
     setCheckId(id);
     setSelection(++selectionRef.current);
     setVersion(undefined);
@@ -146,12 +150,33 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
   }
 
   return <div className="stack">
-    <h1>Администрирование проверки</h1>
-    <Statistics key={'statistics-' + game.id} {...{ api, game, online }}/>
+    <h1 className="sr">Администрирование проверки</h1>
+    <div className="row tabs">{['Обзор', 'Статистика', 'Проверки', 'Апелляции', 'Пересъёмки', 'Перепроверка'].map(label =>
+      <button key={label} className="quiet" aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>)}</div>
+    {tab === 'Обзор' && <>
+      <h1>Ход проверки</h1>
+      <section className="metrics panel">
+        <button onClick={() => setTab('Проверки')}>В очереди<b>{counts.error || !online ? '—' : counts.data?.answers ?? '—'}</b></button>
+        <button onClick={() => setTab('Апелляции')}>Апелляции<b>{counts.error || !online ? '—' : counts.data?.appeals ?? '—'}</b></button>
+        <button onClick={() => setTab('Пересъёмки')}>Пересъёмки<b>{currentRetakes && online ? currentRetakes.items.length + (currentRetakes.nextOffset != null ? '+' : '') : '—'}</b></button>
+      </section>
+      {(!online || counts.error != null || retakes.error != null) && <p role="status">Не удалось обновить очереди.</p>}
+      <h2>Требуют внимания</h2>
+      <section className="panel">
+        {currentRetakes && currentRetakes.items.length === 0 && online && <p>Открытых запросов пересъёмки нет.</p>}
+        {currentRetakes?.items.slice(0, 4).map(item => <div key={item.id} className="row attention-item">
+          <span>Задача {item.taskNumber} · {item.requiresApproval && !item.approved ? 'Нужно разрешение' : 'Ждём новый снимок'}</span>
+          <button className="quiet" onClick={() => { setTab('Пересъёмки'); openCheck(item.checkId); }}>К запросу</button>
+        </div>)}
+      </section>
+    </>}
+    {tab === 'Статистика' && <Statistics {...{ api, game, online }}/>}
+    <div hidden={tab !== 'Перепроверка'}>
     <Rechecks key={game.id} {...{ api, game, online, jobs, queue }}/>
+    </div>
     {problem && <p role="alert">{problem}</p>}
     <RetakeConflicts api={api} jobs={retakeActions} online={online} open={openCheck}/>
-    <section className="panel stack">
+    <section className="panel stack" hidden={tab !== 'Апелляции'}>
       <h2>Очереди и квота</h2>
       <p>Ответы {counts.data?.answers ?? '—'} · апелляции {counts.data?.appeals ?? '—'} · остаток квоты {quota.data?.remaining ?? '—'}</p>
       <form className="row" onSubmit={e => {
@@ -165,7 +190,7 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
         <button disabled={working}>Установить</button>
       </form>
     </section>
-    <div className="columns">
+    <div className="columns" hidden={tab !== 'Проверки' && tab !== 'Пересъёмки'}>
       <section className="panel stack" aria-labelledby="retake-requests">
         <div className="row">
           <h2 id="retake-requests">Запросы пересъёмки</h2>
@@ -177,11 +202,12 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
               'Запросить пересъёмку бланка (задача ' + check.taskNumber + ', ' + teamName + ')?');
           }}>Запросить пересъёмку</button>
         </div>
-        {!checkId && <p>Выберите дело проверки ниже, чтобы запросить пересъёмку.</p>}
+        {!checkId && tab === 'Проверки' && <p>Выберите дело проверки ниже, чтобы запросить пересъёмку.</p>}
         {retakeQueued && <p role="status">Запрос пересъёмки в очереди отправки.</p>}
         {hasRetake && <p>Для выбранного бланка уже запрошена пересъёмка.</p>}
         {check && version !== currentVersion && <p>Запросить пересъёмку можно только для текущей версии снимка ({currentVersion}).</p>}
         {retakes.error != null && <p role="alert">{message(retakes.error)} <button className="quiet" onClick={retakes.reload}>Обновить список</button></p>}
+        <div hidden={tab !== 'Пересъёмки'}>
         <ul className="records">{currentRetakes?.items.map(item => <li key={item.id}>
           <span>Задача {item.taskNumber} · {item.approved ? 'Разрешено' : 'Ожидает снимка'}</span>
           <button className="quiet" onClick={() => openCheck(item.checkId)}>Открыть дело</button>
@@ -200,6 +226,8 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
           {retakeOffset > 0 && <button className="quiet" onClick={() => setRetakeOffset(retakeOffset - 30)}>Предыдущие пересъёмки</button>}
           {currentRetakes?.nextOffset != null && <button className="quiet" onClick={() => setRetakeOffset(currentRetakes.nextOffset!)}>Следующие пересъёмки</button>}
         </div>
+        </div>
+        <div className="stack" hidden={tab !== 'Проверки'}>
         <h2>Дела проверки</h2>
         <div className="row"><Subjects game={game} team={team} task={task}
           setTeam={value => { setTeam(value); setOffset(0); openCheck(''); }} setTask={value => { setTask(value); setOffset(0); openCheck(''); }}/></div>
@@ -210,6 +238,7 @@ export function Administration({ game, api, online, queue, jobs }: Workstation) 
         <div className="row">
           {offset > 0 && <button className="quiet" onClick={() => setOffset(offset - 20)}>Назад</button>}
           {checks.data?.nextOffset != null && <button className="quiet" onClick={() => setOffset(checks.data!.nextOffset!)}>Дальше</button>}
+        </div>
         </div>
       </section>
       <section className="panel stack">

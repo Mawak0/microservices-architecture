@@ -107,7 +107,7 @@ it('captures from a live camera and stops tracks when leaving', async () => {
   fireEvent.click(capture);
   const send = await screen.findByRole<HTMLButtonElement>('button', { name: 'Снимок чёткий — отправить' });
   await waitFor(() => expect(send.disabled).toBe(false));
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   unmount();
   expect(stop).toHaveBeenCalledTimes(1);
 });
@@ -172,9 +172,9 @@ it('restores an unconfirmed capture after leaving the screen and requires confir
   render(<ScanWorkplace {...props}/>);
   await screen.findByAltText('Снимок для отправки');
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   expect(drafts.clearDraft).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   await waitFor(() => expect(screen.queryByAltText('Снимок для отправки')).toBeNull());
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(drafts.clearDraft).toHaveBeenCalledWith('alice', 'game', key);
@@ -233,7 +233,7 @@ it('restores the original bytes and key when a pending preview is abandoned and 
   expect((await stored(store))?.key).toBe(original!.key);
   expect(queue.enqueue).not.toHaveBeenCalled();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   await waitFor(() => expect(screen.queryByAltText('Снимок для отправки')).toBeNull());
   await act(async () => pending.resolve({ ...preview, teamId: 'outdated' }));
   expect(await stored(store)).toBeUndefined();
@@ -252,7 +252,7 @@ it('retains a photograph through a local write failure, blocks sending, and retr
   expect(sendButton().disabled).toBe(true);
   const initial = drafts.saveDraft.mock.calls[0][2];
   fireEvent.click(screen.getByText('Повторить сохранение снимка'));
-  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await waitFor(() => expect(screen.getByText<HTMLButtonElement>('Снимок чёткий — отправить').disabled).toBe(false), { timeout: 3000 });
   expect(props.setCaptureUnsafe).toHaveBeenLastCalledWith(false);
   expect(await stored(store)).toMatchObject({ key: initial.key, scan });
   expect(queue.enqueue).not.toHaveBeenCalled();
@@ -276,7 +276,7 @@ it('persists both independently captured photos and restores them after both tab
   const other: CaptureDraft = { key: 'other-tab', scan: { ...scan, qrToken: 'other-qr', imageBase64: 'AQ==', url: 'data:image/png;base64,AQ==' } };
   await store.saveDraft('alice', 'game', other);
   await act(async () => ready.resolve(scan));
-  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await waitFor(() => expect(screen.getByText<HTMLButtonElement>('Снимок чёткий — отправить').disabled).toBe(false), { timeout: 3000 });
   const key = drafts.saveDraft.mock.calls[0][2].key;
   expect(await store.loadDrafts('alice', 'game')).toEqual(expect.arrayContaining([other, { key, scan }]));
   expect(screen.getByAltText('Снимок для отправки').getAttribute('src')).toBe(scan.url);
@@ -303,7 +303,7 @@ it('does not delete another tab’s replacement draft on a stale discard or subm
   await store.clearDraft('alice', 'game', old.key);
   await store.saveDraft('alice', 'game', second);
   vi.spyOn(window, 'confirm').mockReturnValue(true);
-  fireEvent.click(screen.getByText('Снять заново'));
+  fireEvent.click(screen.getByText('Переснять'));
   await waitFor(() => expect(screen.getByAltText('Снимок для отправки').getAttribute('src')).toBe(second.scan.url));
   expect(await stored(store)).toEqual(second);
 
@@ -356,7 +356,7 @@ it('blocks a stale retake and preserves that rejection when reopened offline, th
 
   // The current ticket can become authorized again (for example by admin approval).
   next.rerender(<ScanWorkplace {...props} online/>);
-  await waitFor(() => expect(sendButton().disabled).toBe(false));
+  await waitFor(() => expect(screen.getByText<HTMLButtonElement>('Снимок чёткий — отправить').disabled).toBe(false), { timeout: 3000 });
   expect((await stored(store))?.validationError).toBeUndefined();
   expect((await stored(store))?.key).toBe(rejected?.key);
   fireEvent.click(sendButton());

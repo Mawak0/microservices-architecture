@@ -81,7 +81,7 @@ it('saves a single keyboard verdict and shows the prepared next card with its ow
     path: '/checks/check-1/verdict', token: 'token-1', body: { verdict: 'correct' },
   });
   expect(screen.getByText('Действие сохранено в очереди отправки.')).toBeDefined();
-  fireEvent.click(screen.getByText('Повернуть'));
+  fireEvent.click(await screen.findByText('Повернуть'));
   fireEvent.change(screen.getByLabelText('Масштаб'), { target: { value: '2' } });
   expect(screen.getByRole('img').style.transform).toContain('rotate(90deg) scale(2)');
   fireEvent.click(screen.getByText('Пауза'));
@@ -147,6 +147,7 @@ it('uses the current revision for a self-correction even while offline', async (
   const { props, queue } = context(false);
   render(<Checker {...props}/>);
   expect(screen.getByText('Счётчики могут быть устаревшими.')).toBeDefined();
+  fireEvent.click(screen.getByText('Мои последние решения'));
   fireEvent.click(await screen.findByText('Изменить на «Верно»'));
   expect(queue.enqueue.mock.calls[0][2]).toMatchObject({ path: '/checks/check-7/self-correction',
     body: { revision: 1, imageVersion: 2, verdict: 'correct' } });
@@ -172,6 +173,7 @@ it('admin inspects the requested photo version and sends only confirmed changes'
   api.read.mockImplementation((service, path) => path === '/checks/check-3'
     ? Promise.resolve({ ...check(3, 'awaiting-retake'), verdict: 'incorrect' }) : originalRead(service, path));
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Пересъёмки' }));
   fireEvent.click(await screen.findByText('Открыть дело'));
   await screen.findByText('Задача 3 · ревизия 1');
   await screen.findByAltText('Версия 2');
@@ -190,6 +192,7 @@ it('admin inspects the requested photo version and sends only confirmed changes'
   fireEvent.change(screen.getByLabelText('Причина'), { target: { value: 'После сверки' } });
   expect((screen.getByText('Исправить вердикт') as HTMLButtonElement).disabled).toBe(true);
   expect(queue.enqueue).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Апелляции' }));
   await waitFor(() => expect((screen.getByText('Установить') as HTMLButtonElement).disabled).toBe(false));
   fireEvent.change(screen.getByLabelText('Новый лимит'), { target: { value: '4' } });
   fireEvent.click(screen.getByText('Установить'));
@@ -203,6 +206,7 @@ it('shows the retake action in its section and sends a confirmed request for the
   api.read.mockImplementation((service, path) => path.startsWith('/retakes') ? Promise.resolve(page([])) : read(service, path));
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
   const { rerender } = render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Проверки' }));
   const section = within(screen.getByRole('region', { name: 'Запросы пересъёмки' }));
   const action = section.getByRole<HTMLButtonElement>('button', { name: 'Запросить пересъёмку' });
   expect(action.disabled).toBe(true);
@@ -251,6 +255,7 @@ it('reports a rejected historical retake and refreshes the selected case before 
     path === '/checks/check-3' ? Promise.resolve({ ...check(3, 'checked'), imageVersion: version }) : originalRead(service, path));
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   const { rerender } = render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Проверки' }));
   fireEvent.click(await screen.findByText('Открыть задачу 3'));
   const action = screen.getByRole<HTMLButtonElement>('button', { name: 'Запросить пересъёмку' });
   await waitFor(() => expect(action.disabled).toBe(false));
@@ -308,6 +313,7 @@ it('does not correct a current verdict using a historical photograph', async () 
   const { props, queue } = context();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Проверки' }));
   fireEvent.click(await screen.findByText('Открыть задачу 3'));
   await screen.findByAltText('Версия 2');
   fireEvent.change(screen.getByLabelText('Причина'), { target: { value: 'После сверки' } });
@@ -357,6 +363,7 @@ it('cancels only the selected current ticket with an explicit reason', async () 
     ? Promise.resolve(check(3, 'awaiting-retake')) : original(service, path));
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Пересъёмки' }));
   fireEvent.click(await screen.findByText('Открыть дело'));
   await screen.findByAltText('Версия 2');
   fireEvent.change(screen.getByLabelText('Причина'), { target: { value: 'Исходное фото читается' } });
@@ -449,6 +456,7 @@ it('binds the confirmed recheck to the preview and reason', async () => {
   const { props, queue } = context();
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Перепроверка' }));
   fireEvent.change(screen.getByLabelText('Задача для перепроверки'), { target: { value: 'task' } });
   fireEvent.change(await screen.findByLabelText('Причина для жюри'), { target: { value: 'Второе решение' } });
   fireEvent.click(screen.getByText('Подтвердить перепроверку'));
@@ -465,6 +473,7 @@ it('shows task totals for administrators including unattempted tasks', async () 
     ? Promise.resolve(page([{ taskId: 'task', attempts: 2, correct: 1, pending: 1, successRate: .5 }]))
     : read(service, path));
   render(<Administration {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Статистика' }));
   const table = await screen.findByRole('table');
   expect(within(table).getByText('50%')).toBeDefined();
   expect(within(table).getByText('—')).toBeDefined();

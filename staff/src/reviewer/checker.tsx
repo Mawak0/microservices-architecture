@@ -1,3 +1,4 @@
+import { Icon, useKeepAwake } from '../workspace';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, type Command } from '../api';
 import { pendingAssignment } from '../queue';
@@ -8,10 +9,10 @@ import { Photo } from './photo';
 import { pending, retakeCheckId, retakeJobs, RetakeConflicts } from './retake-request';
 import { availableAssignments, completedActions, latestVerdict, acquireWork, opposite, renewOrRelease, sameAssignment, validLease, verdictText, withPhoto, type Activity, type Lane, type Verdict, type Work } from './work';
 
-interface Counts { answers: number; appeals: number }
+interface Counts { answers: number; appeals: number; complete?: boolean }
 interface PendingTransition { key: string; completedToken?: string; lane: Lane }
 
-export function Checker({ api, game, games, queue, online, jobs }: Workstation) {
+export function Checker({ api, game, games, queue, online, jobs, setDirty }: Workstation) {
   const [work, show] = useState<Work>();
   const [past, inspect] = useState('');
   const earlier = useScopedQuery(game.id + '/' + past, async signal => {
@@ -27,6 +28,8 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   }, [api, online]);
   const [lane, setLane] = useState<Lane>('checks');
   const [paused, pause] = useState(false);
+  const [historyOpen, setHistory] = useState(false);
+  const history = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
   const [disagreement, setDisagreement] = useState(false);
@@ -43,7 +46,15 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
   const serverNow = () => api.serverNow?.() ?? Date.now();
   const leaseValid = (item: Work) => validLease(item, serverNow());
   const completedStamp = work ? completedActions(work, jobs, game.id) : '[]';
-  const needsConfirmation = !!work && completedStamp !== (work.observedActions ?? '[]');
+  const [revalidate, requireCheck] = useState<Work>();
+  const needsConfirmation = !!work && (completedStamp !== (work.observedActions ?? '[]') ||
+    !!revalidate && sameAssignment(work, revalidate));
+  function closeHistory() {
+    if (work && online) requireCheck(work);
+    inspect('');
+    setHistory(false);
+    document.querySelector('.checker')?.scrollIntoView?.();
+  }
   const currentWork = useRef(work);
   currentWork.current = work;
 
@@ -135,6 +146,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
         if (closed || !sameAssignment(currentWork.current, expected)) return;
         const current = availableAssignments(active, latestJobs.current, expected.lane, serverNow())
           .find(item => sameAssignment(expected, item));
+        requireCheck(undefined);
         if (!current) clearAssignment(expected);
         else show(previous => sameAssignment(previous, expected)
           ? { ...previous!, check: current.check, observedActions: completedStamp } : previous);
@@ -305,9 +317,17 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
     });
   }
 
+  useKeepAwake(!!work && !paused && leaseValid(work));
+  useEffect(() => {
+    setDirty(!!work);
+    return () => setDirty(false);
+  }, [work, setDirty]);
+  useEffect(() => {
+    if (past) history.current?.scrollIntoView?.({ block: 'start' });
+  }, [past]);
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
-      if (past) return;
+      if (past || historyOpen || document.querySelector('dialog[open],details.pop[open]')) return;
       if (lane !== 'checks' || !work || busy || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
           event.target instanceof HTMLElement && (event.target.matches('input, textarea, select, button') || event.target.isContentEditable)) return;
       if (event.key === '1' || event.key === '2') {
@@ -327,29 +347,34 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
     setReason('');
   }
 
-  return <div className="stack">
-    <h1>Проверка ответов</h1>
-    <div className="row">
-      <button className={lane === 'checks' ? '' : 'quiet'} disabled={!!work || busy} onClick={() => changeLane('checks')}>Ответы · {counts.data?.answers ?? '—'}</button>
-      <button className={lane === 'appeals' ? '' : 'quiet'} disabled={!!work || busy} onClick={() => changeLane('appeals')}>Апелляции · {counts.data?.appeals ?? '—'}</button>
+  const complete = online && !work && !counts.error && (game.reviewComplete || counts.data?.complete);
+  return <div className="checker">
+    <h1 className="sr">Проверка ответов</h1>
+    <div className="row lane">
+      <button className={lane === 'checks' ? '' : 'quiet'} hidden={!!work && lane !== 'checks'} disabled={!!work || busy} onClick={() => changeLane('checks')}>Ответы · {counts.data?.answers ?? '—'}</button>
+      <button className={lane === 'appeals' ? '' : 'quiet'} hidden={!!work && lane !== 'appeals'} disabled={!!work || busy} onClick={() => changeLane('appeals')}>Апелляции · {counts.data?.appeals ?? '—'}</button>
       {(!online || counts.error != null) && <span role="status">Счётчики могут быть устаревшими.</span>}
-      <button className="quiet" disabled={!work} onClick={() => pause(value => !value)}>{paused ? 'Продолжить проверку' : 'Пауза'}</button>
+      <button className="quiet pause" disabled={!work} onClick={() => pause(value => !value)}>{paused ? 'Продолжить проверку' : 'Пауза'}</button>
     </div>
     {error && <p role="alert">{error}</p>}
     <RetakeConflicts api={api} jobs={checkerRetakes} online={online}/>
-    {status && <p role="status">{status}</p>}
-    {!work ? <section className="panel"><button disabled={!online || busy || (!!transition && (!result || pending(result)))} onClick={() => void run(async () => {
+    {complete ? <p role="status">Проверка завершена.</p> : status && online && <p role="status">{status}</p>}
+    {!work && online && !counts.error && !complete && !status && <p role="status">{
+      !counts.data ? 'Загрузка очередей…' : !counts.data[lane === 'checks' ? 'answers' : 'appeals']
+          ? 'В очереди пока нет заданий. Список обновится автоматически.' : null
+    }</p>}
+    {!work ? <section className="panel start-check"><h2>{lane === 'checks' ? 'Очередь ответов' : 'Рассмотрение апелляций'}</h2><button disabled={complete || !online || busy || (!!transition && (!result || pending(result)))} onClick={() => void run(async () => {
       continueAfter(undefined);
       await pick(transition?.completedToken);
     })}>Взять следующую карточку</button></section> :
-      <div className="columns">
-        <section className="panel"><Photo key={work.check.imageVersion} blob={work.photo} title={'Бланк задачи ' + work.check.taskNumber}/>
+      <div className="split">
+        <section className="canvas"><Photo key={JSON.stringify([work.check.id, work.check.imageVersion, work.check.lease?.token])} blob={work.photo} title={'Бланк задачи ' + work.check.taskNumber}/>
           {!work.photo && <button className="quiet" disabled={!online || busy} onClick={() => void run(async () => show(await withPhoto(api, work)))}>Повторить загрузку</button>}
         </section>
-        <section className="panel stack">
+        <section className="decision stack">
           <h2>Задача {work.check.taskNumber}</h2>
           {work.check.recheckReason && <p role="status">Перепроверка · {work.check.recheckReason}</p>}
-          <p>Эталон <strong>{work.check.referenceAnswer}</strong></p>
+          <p className={work.lane === 'checks' ? 'reference' : ''}>Эталон <strong>{work.check.referenceAnswer}</strong></p>
           {guide.data?.multipleAnswersAllowed !== false && <p role="note">{guide.data?.multipleAnswersAllowed
             ? 'Допустимы другие решения. Эталон показывает один пример.'
             : 'Уточните допустимые варианты ответа перед решением.'}</p>}
@@ -360,13 +385,13 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
           </details>
           {!leaseValid(work) && <p role="alert">Срок назначения истёк.</p>}
           {needsConfirmation && <p role="status">Уточняем состояние назначения…</p>}
-          {work.lane === 'checks' ? <div className="row">
-            <button className="correct" disabled={busy || paused || needsConfirmation || !work.photo || !leaseValid(work)} onClick={() => finish('correct')}>Верно · 1</button>
-            <button className="incorrect" disabled={busy || paused || needsConfirmation || !work.photo || !leaseValid(work)} onClick={() => finish('incorrect')}>Неправильно · 2</button>
+          {work.lane === 'checks' ? <div className="row verdicts">
+            <button className="correct" disabled={busy || paused || needsConfirmation || !work.photo || !leaseValid(work)} onClick={() => finish('correct')}><Icon name="check"/>Верно · 1</button>
+            <button className="incorrect" disabled={busy || paused || needsConfirmation || !work.photo || !leaseValid(work)} onClick={() => finish('incorrect')}><Icon name="x"/>Неверно · 2</button>
           </div> : <>
             <p>Исходный вердикт <strong>{verdictText(work.check.originalVerdict)}</strong></p>
             <p>Последнее решение <strong>{verdictText(latestVerdict(work.check))}</strong></p>
-            <p>{work.reason}</p>
+            <p className="quote"><b>Причина обращения</b><br/>{work.reason}</p>
             <label>Обоснование<textarea value={reason} onChange={e => setReason(e.target.value)}/></label>
             <label><input type="checkbox" checked={disagreement} onChange={e => setDisagreement(e.target.checked)}/>Исправить ошибку жюри</label>
             <button disabled={!reason.trim() || !work.photo || busy || paused || needsConfirmation || !leaseValid(work)}
@@ -384,8 +409,8 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
           </div>
         </section>
       </div>}
-    {!!assignments.data?.some(item => !sameAssignment(work, item.assigned)) && <section className="panel">
-      <h2>Мои незавершённые назначения</h2>
+    {!!assignments.data?.some(item => !sameAssignment(work, item.assigned)) && <details className="panel extra">
+      <summary>Мои незавершённые назначения</summary>
       <p>Назначения сохраняются при смене рабочего места. Неиспользуемые карточки можно вернуть в очередь.</p>
       <ul className="records">{assignments.data.filter(item => !sameAssignment(work, item.assigned) &&
           !jobs.some(job => pendingAssignment(job, item.assigned.check.lease?.token))).map(({ game: assignedGame, assigned }) =>
@@ -398,21 +423,24 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
             if (sameAssignment(prepared, assigned)) next.current = undefined;
           })}>Вернуть в очередь</button>
         </li>)}</ul>
-    </section>}
-    <section className="panel">
-      <h2>Мои последние решения</h2>
+    </details>}
+    <section className="history" ref={history}>
+      <div className="row">
+      <button className="quiet" aria-expanded={historyOpen} onClick={() => historyOpen || past ? closeHistory() : setHistory(true)}>Мои последние решения</button>
       <button className="quiet" disabled={busy || !activity.data?.data.decisions.length} onClick={() => {
         if (recentOffset) setRecentOffset(0);
         else inspect(activity.data!.data.decisions[0].id);
       }}>{recentOffset ? 'К последним решениям' : 'Предыдущий бланк'}</button>
-      {past && <section className="stack">
-        <button className="quiet" onClick={() => inspect('')}>Закрыть просмотр</button>
+      </div>
+      {past && <section className="stack panel">
+        <button className="quiet" onClick={closeHistory}>Закрыть просмотр</button>
         {earlier.error != null && <p role="alert">Не удалось обновить историю.</p>}
         {earlier.data && <><p>Задача {earlier.data.check.taskNumber} · {verdictText(earlier.data.check.verdict)} · фото {earlier.data.check.imageVersion}</p>
           <Photo key={past + '/' + earlier.data.check.imageVersion} blob={earlier.data.photo} title="Снимок из истории"/>
           {!earlier.data.photo && <button onClick={earlier.reload}>Загрузить снимок снова</button>}</>}
       </section>}
-      <ul className="records">{activity.data?.data.decisions.map(item => <li key={item.id}>
+      <div className="panel" hidden={!historyOpen && !past}>
+      <ul className="records">{activity.data?.data.decisions.filter(item => historyOpen || item.id === past).map(item => <li key={item.id}>
         <span>Задача {item.taskNumber} · {verdictText(item.verdict)}</span>
         <button className="quiet" onClick={() => inspect(item.id)}>Просмотреть снимок</button>
         {item.verdict && item.status === 'checked' && <button className="quiet" disabled={busy} onClick={() => void run(async () => {
@@ -422,6 +450,7 @@ export function Checker({ api, game, games, queue, online, jobs }: Workstation) 
       </li>)}</ul>
       {recentOffset > 0 && <button className="quiet" onClick={() => setRecentOffset(recentOffset - 12)}>Назад</button>}
       {activity.data?.data.nextOffset != null && <button className="quiet" onClick={() => setRecentOffset(activity.data!.data.nextOffset!)}>Дальше</button>}
+      </div>
     </section>
   </div>;
 }

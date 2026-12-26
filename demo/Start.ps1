@@ -39,6 +39,13 @@ if ($LASTEXITCODE -ne 0) {
     & "$PostgresBin/pg_ctl.exe" start -D $cluster -l (Join-Path $demoData 'postgres.log') -o '-h 127.0.0.1 -p 55433' -w
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL startup failed.' }
 }
+Push-Location (Join-Path $demoRoot 'staff')
+try {
+    npm ci
+    if ($LASTEXITCODE -ne 0) { throw 'Staff installation failed.' }
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw 'Staff build failed.' }
+} finally { Pop-Location }
 Push-Location (Join-Path $demoRoot 'demo')
 try { npm ci; if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' } } finally { Pop-Location }
 Push-Location $demoRoot
