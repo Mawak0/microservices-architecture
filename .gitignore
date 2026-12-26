@@ -14,5 +14,4 @@ test-results/
 /.local/
 
 /deploy/.env
-
 /.demo-data/

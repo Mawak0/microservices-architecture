@@ -1,6 +1,8 @@
-# PostgreSQL
+# PostgreSQL, S3 и три сервиса
 
-Скопируйте `.env.example` в `.env` и задайте локальные пароли. Из этого каталога выполните `docker compose --env-file .env up -d --wait`. PostgreSQL 17.6 хранит данные в постоянном томе; три сервиса используют отдельные базы и роли `materials`, `intake`, `review`. Эти роли не имеют доступа к базам других сервисов.
+[Доставка Intake → Review при обычном запуске](../docs/architecture/intake-review-routing.md) описывает настройку адресов, служебной авторизации и проверку задания по квитанции.
+
+Скопируйте `.env.example` в `.env` и задайте локальные пароли. Из этого каталога выполните `docker compose --env-file .env up -d --wait`. Compose также собирает три API и демонстрационный адаптер, доступный на http://127.0.0.1:19180. PostgreSQL 17.6 хранит данные в постоянном томе; три сервиса используют отдельные базы и роли `materials`, `intake`, `review`. Эти роли не имеют доступа к базам других сервисов.
 
 API требует `Storage__ConnectionString`, например `Host=127.0.0.1;Port=55432;Database=intake;Username=intake;Password=...`. Отсутствующая или SQLite-строка подключения завершает запуск ошибкой. Параметры HTTP-зависимостей описаны в README сервисов. Начальная схема создаётся идемпотентно из `PersistenceSchema.sql` соответствующего Infrastructure-проекта. Перенос старых баз не выполняется.
 
@@ -31,15 +33,46 @@ VersityGW 1.11.0 запускается тем же Compose-файлом с по
 
 Резервируйте том `s3-data` согласованно с базами при остановленных сервисах; восстановление должно включать данные и метаданные VersityGW. Копия только PostgreSQL не содержит фотографий или PDF. Перенос прежних SQLite/JSON/Base64-хранилищ отсутствует.
 
+
+# Проверка невостребованных объектов
+
+Остановите **все экземпляры** соответствующего API и фоновых обработчиков, оставив PostgreSQL и S3 доступными. Утилита использует только базу этого сервиса и его бакет; действующие метаданные, временные сдачи и объекты текущих назначений печати защищены. По умолчанию рассматриваются только объекты старше 24 часов, и выполняется только просмотр.
+
+Задайте `MAINTENANCE_CONNECTION_STRING`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` и при необходимости `S3_REGION`:
+
+```sh
+dotnet run --project tools/Olympiad.Storage.Maintenance -- materials
+dotnet run --project tools/Olympiad.Storage.Maintenance -- intake
+# После проверки плана, при остановленных экземплярах:
+dotnet run --project tools/Olympiad.Storage.Maintenance -- materials --apply --services-stopped
+dotnet run --project tools/Olympiad.Storage.Maintenance -- intake --apply --services-stopped
+```
+
+Утилита дополнительно отказывается удалять объекты, если в базе есть другие соединения той же роли. Флаг `--services-stopped` фиксирует обязательное условие обслуживания; одновременно запускать API нельзя. `MAINTENANCE_MINIMUM_AGE_HOURS` меняет период защиты. Повторный запуск безопасен после частичного сбоя удаления. Снимки принятых ответов и привязанные PDF не удаляются; техническая компенсация отклонённой загрузки также работает автоматически через outbox.
+
+Общая схема процессов и контрольных точек: [durable-workflows.md](../docs/architecture/durable-workflows.md). Команды, роли, сценарий живой демонстрации и проверка перезапуска: [demo/README.md](../demo/README.md).
+
 ## Эксплуатация
 
 [Пробы живости и готовности, карты Шухарта, резервные копии и восстановление](../docs/architecture/health-and-recovery.md)
 
 ## Кеш фотографий
 
-Для Intake на этой машине задайте ImageCache__Redis=127.0.0.1:16379
-и запустите docker compose -f deploy/compose.yml --env-file deploy/.env up -d photos.
-Без этой переменной используется только память процесса. См. services/intake/SERVICE.md.
+Compose подключает только Intake к внутренней сети Redis (photos:6379).
+IMAGE_CACHE_LOCAL_MIB=0 отключает локальный слой для проверки общего кеша.
+При остановке photos приём и выдача из S3 продолжаются. Подробности и метрики
+описаны в services/intake/SERVICE.md.
+
+## Репетиция обновления
+
+На одноразовом стенде после node demo/restart-smoke.mjs before выполните
+bash deploy/test-upgrade.sh. Проверка пересоздаёт только Review из собранного
+образа и сверяет время запуска остальных сервисов. Затем в каждой БД прерывает
+тестовую миграцию до COMMIT и проверяет откат и сохранность контрольных данных.
+Для замены совместимого сервиса в окне обслуживания соберите новый образ
+и выполните docker compose --env-file deploy/.env -f deploy/compose.yml up -d --no-deps review.
+Проверьте /health/ready на 19183 и контрольные записи до открытия трафика.
+Сценарии переключения версий и ограничения отката описаны в docs/architecture/health-and-recovery.md.
 
 ### Подключения при массовой сдаче
 

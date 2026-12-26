@@ -10,7 +10,8 @@ dbs=(materials intake review)
 writers=()
 objects=false
 objects=true
-
+dbs+=(demo)
+writers=(demo intake materials review)
 backup() {
   local name dir db service
   name="$(date -u +%Y%m%dT%H%M%SZ)-$$"
