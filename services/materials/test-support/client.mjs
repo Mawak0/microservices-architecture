@@ -42,8 +42,8 @@ export function expectStatus(r, status) {
 export function expectError(r, status, code) {
   expectStatus(r, status); assert.equal(r.data.code, code); assert.equal(typeof r.data.message, 'string');
 }
-export async function eventually(operation, predicate, message = 'Асинхронное условие не выполнено') {
-  const end = Date.now() + Number(process.env.TEST_TIMEOUT_MS || 10000);
+export async function eventually(operation, predicate, message = 'Асинхронное условие не выполнено', timeoutMs = Number(process.env.TEST_TIMEOUT_MS || 10000)) {
+  const end = Date.now() + timeoutMs;
   let value;
   do { value = await operation(); if (predicate(value)) return value; await new Promise(r => setTimeout(r, 100)); } while (Date.now() < end);
   assert.fail(`${message}: ${JSON.stringify(value)}`);
