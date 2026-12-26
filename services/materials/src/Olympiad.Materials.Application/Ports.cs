@@ -38,7 +38,8 @@ public interface IPrintJobRepository
     Task StoreArtifactAsync(string jobId, byte[] artifact, CancellationToken cancellationToken);
     Task<byte[]?> FindArtifactAsync(string jobId, CancellationToken cancellationToken);
 }
-public sealed record IdempotencyRecord(string Scope, string Key, string Fingerprint, IReadOnlyList<string> ResourceIds);
+public sealed record IdempotencyRecord(string Scope, string Key, string Fingerprint, IReadOnlyList<string> ResourceIds,
+    PrintStatus? SubmittedPrintStatus = null);
 public interface IIdempotencyRepository
 {
     Task<IdempotencyRecord?> FindAsync(string scope, string key, CancellationToken cancellationToken);
