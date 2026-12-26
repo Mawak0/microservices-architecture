@@ -5,6 +5,9 @@ namespace Olympiad.Intake.Api;
 
 internal static class Errors
 {
+    public static bool StorageUnavailable(Exception error) =>
+        error is Npgsql.NpgsqlException { IsTransient: true } or TimeoutException;
+
     public static Task WriteAsync(HttpContext context, int status, string code, string message)
     { context.Response.StatusCode = status; return context.Response.WriteAsJsonAsync(new { code, message }, context.RequestAborted); }
     public static (int Status, string Code) Map(IntakeError error) => error switch
@@ -44,7 +47,12 @@ internal sealed class ErrorMiddleware(RequestDelegate next, ILogger<ErrorMiddlew
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
         catch (OperationCanceledException exception)
         { logger.LogWarning(exception, "Dependency request timed out."); await Errors.WriteAsync(context, 503, "DEPENDENCY_UNAVAILABLE", "A dependency timed out."); }
-        catch (Exception exception)
+        catch (Exception exception) when (Errors.StorageUnavailable(exception))
         { logger.LogError(exception, "Intake operation could not complete."); await Errors.WriteAsync(context, 503, "STORAGE_UNAVAILABLE", "The operation could not be durably completed."); }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Unexpected Intake failure");
+            await Errors.WriteAsync(context, 500, "INTERNAL_ERROR", "An unexpected error occurred.");
+        }
     }
 }

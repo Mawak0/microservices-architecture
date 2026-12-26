@@ -6,6 +6,7 @@ namespace Olympiad.Review.Infrastructure;
 public sealed class AssignmentExpiry(PostgresDatabase database) : IAssignmentExpiry
 {
     public const int BatchSize = 50;
+    public int BatchLimit => BatchSize;
 
     public int ReleaseBatch(DateTimeOffset now, CancellationToken ct) =>
         database.Store.Run((connection, transaction) =>

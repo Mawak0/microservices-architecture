@@ -60,7 +60,7 @@ taskId — неизменяемая задача: новый эталон пол
 
 Ошибки: UNAUTHENTICATED, FORBIDDEN, INVALID_QR, LEGIBILITY_NOT_CONFIRMED,
 INVALID_IMAGE, QR_UNREADABLE, QR_MISMATCH, VALIDATION_ERROR, BLANK_ALREADY_ACCEPTED, INTAKE_CLOSED,
-TEAM_NOT_ADMITTED, STORAGE_UNAVAILABLE, IDEMPOTENCY_KEY_REUSED,
+TEAM_NOT_ADMITTED, STORAGE_UNAVAILABLE, INTERNAL_ERROR, IDEMPOTENCY_KEY_REUSED,
 ADMISSION_VERSION_MISMATCH, DEADLINE_NOT_REACHED, LATE_ADMISSION_ACTIVE.
 
 Реализация: C# 12 / .NET 8, четыре слоя Clean Architecture, PostgreSQL WAL,
@@ -99,3 +99,10 @@ ImageCache__Redis — необязательный адрес Redis, ImageCache_
 по 100 КБ нужно около 600 МБ плюс накладные расходы. Не включайте кеш в резервные копии.
 GET /monitoring/images с ролью admin возвращает счётчики процесса localHits, redisHits,
 joined (ожидание уже начатой загрузки), storageReads, cacheErrors и invalid без данных снимков.
+
+### Восстановление заявок и ошибки
+
+Воркер одним запросом выбирает просроченную заявку, пропускает занятые
+строки и обновляет аренду. Повторная проверка токена остаётся обязательной.
+Временная ошибка хранилища возвращает 503 STORAGE_UNAVAILABLE, неожиданная
+ошибка обработчика возвращает 500 INTERNAL_ERROR без подробностей исключения.

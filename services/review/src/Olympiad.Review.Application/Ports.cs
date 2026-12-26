@@ -54,6 +54,8 @@ public sealed record CommandIdentity(string ActorId, string Operation, string Ke
 public sealed record Outcome<T>(T Value, bool Created = false);
 public interface ITransactions
 {
+    Task<Outcome<T>> RunAssignment<T>(CommandIdentity identity,
+        Func<IReviewSession, Task<Outcome<T>>> action, CancellationToken ct) => RunAsync(identity, action, ct);
     Task<Outcome<T>> RunVerdict<T>(CommandIdentity identity, string id, IClock clock,
         Func<IReviewSession, AnswerCheck, DateTimeOffset, Outcome<T>> action, CancellationToken ct) =>
         RunAsync(identity, async s => action(s, s.CheckForUpdate(id), await clock.Now(ct)), ct);

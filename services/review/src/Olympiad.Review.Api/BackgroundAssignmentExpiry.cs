@@ -14,7 +14,9 @@ internal sealed class BackgroundAssignmentExpiry(IAssignmentExpiry expiry, ICloc
             try
             {
                 var now = await clock.Now(stoppingToken);
-                expiry.ReleaseBatch(now, stoppingToken);
+                // Drain bursts in separate short transactions. Yield to writers every tick.
+                for (var batch = 0; batch < 4; batch++)
+                    if (expiry.ReleaseBatch(now, stoppingToken) < expiry.BatchLimit) break;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception error) { logger.LogWarning(error, "Assignment expiry will retry on the next tick"); }
