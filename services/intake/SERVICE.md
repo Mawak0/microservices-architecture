@@ -62,7 +62,7 @@ taskId — неизменяемая задача: новый эталон пол
 
 Ошибки: UNAUTHENTICATED, FORBIDDEN, INVALID_QR, LEGIBILITY_NOT_CONFIRMED,
 INVALID_IMAGE, QR_UNREADABLE, QR_MISMATCH, VALIDATION_ERROR, BLANK_ALREADY_ACCEPTED, INTAKE_CLOSED,
-TEAM_NOT_ADMITTED, STORAGE_UNAVAILABLE, IDEMPOTENCY_KEY_REUSED,
+TEAM_NOT_ADMITTED, STORAGE_UNAVAILABLE, INTERNAL_ERROR, IDEMPOTENCY_KEY_REUSED,
 ADMISSION_VERSION_MISMATCH, DEADLINE_NOT_REACHED, LATE_ADMISSION_ACTIVE.
 
 Реализация: C# 12 / .NET 8, четыре слоя Clean Architecture, PostgreSQL WAL,
@@ -79,3 +79,10 @@ docs/ARCHITECTURE.md. Безопасность выдачи файлов обе�
 ## Повреждённый код
 
 POST /receipts/manual доступен наблюдателю и администратору с Idempotency-Key. Укажите gameId, teamId, taskId, точный blankId из Materials, imageBase64, imageMediaType и legibilityConfirmed=true. Если номер не удаётся установить, обратитесь к организатору. Принимается только валидное изображение без читаемого QR. Читаемый, пустой декодированный либо неоднозначный код исключает ручной приём. Введённые идентификаторы сверяются с GET /blanks/{id}. Общие проверки допуска, закрытия, резерва и единственности бланка продолжают действовать. Рукописный ответ не вводится вручную.
+
+### Восстановление заявок и ошибки
+
+Воркер одним запросом выбирает просроченную заявку, пропускает занятые
+строки и обновляет аренду. Повторная проверка токена остаётся обязательной.
+Временная ошибка хранилища возвращает 503 STORAGE_UNAVAILABLE, неожиданная
+ошибка обработчика возвращает 500 INTERNAL_ERROR без подробностей исключения.

@@ -5,7 +5,17 @@ internal sealed class CompletionRepository(DatabaseScope database) : ICompletion
 {
     public IReadOnlyList<string> TrackedGames()
     {
-        using var command = database.Command("SELECT game_id FROM completions WHERE snapshot::jsonb->>'published'='false' AND snapshot::jsonb->>'receiptIds' IS NOT NULL ORDER BY game_id");
+        // A single unfinished check or appeal is enough to defer background work.
+        // Use the same partial indexes as Facts. Foreground status always returns full details.
+        using var command = database.Command("""
+            SELECT c.game_id FROM completions c
+            WHERE c.snapshot::jsonb->>'published'='false' AND c.snapshot::jsonb->>'receiptIds' IS NOT NULL
+              AND (SELECT 1 FROM checks WHERE game_id=c.game_id AND snapshot::jsonb->>'originalVerdict' IS NULL
+                   ORDER BY arrival_order LIMIT 1) IS NULL
+              AND (SELECT 1 FROM appeals WHERE game_id=c.game_id AND snapshot::jsonb->>'resolved'='false'
+                   ORDER BY arrival_order LIMIT 1) IS NULL
+            ORDER BY c.game_id
+            """);
         using var reader = command.ExecuteReader(); var games = new List<string>();
         while (reader.Read()) games.Add(reader.GetString(0));
         return games;
